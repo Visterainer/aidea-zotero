@@ -1,6 +1,8 @@
 import { bindChatTransferMenu } from "./chatTransferUI";
 import { exportCitationMarkdown } from "./citations";
 import { createElement } from "../../utils/domHelpers";
+import { getWebAccessMode, setWebAccessMode } from "../webAccess/prefs";
+import type { WebAccessMode } from "../webAccess/types";
 import {
   AUTO_SCROLL_BOTTOM_THRESHOLD,
   INLINE_CONTEXT_COLLAPSE_THRESHOLD,
@@ -304,6 +306,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     reasoningBtn,
     reasoningSlot,
     reasoningMenu,
+    webAccessBtn,
+    webAccessSlot,
+    webAccessMenu,
     actionsRow,
     actionsLeft,
     actionsRight,
@@ -4756,6 +4761,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     };
     const getReasoningWidth = () =>
       reasoningBtn ? ACTION_LAYOUT_CONTEXT_ICON_WIDTH_PX : 0;
+    const getWebAccessWidth = () =>
+      webAccessBtn ? ACTION_LAYOUT_CONTEXT_ICON_WIDTH_PX : 0;
 
     const getContextButtonWidth = (
       slot: HTMLElement | null,
@@ -4811,6 +4818,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         ),
         getModelWidth(state.model),
         getReasoningWidth(),
+        getWebAccessWidth(),
       ].filter((width) => width > 0);
       const leftGap = getElementGapPx(actionsLeft);
       const leftRequiredWidth =
@@ -4866,6 +4874,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       reasoningBtn?.classList.add("llm-reasoning-btn-collapsed");
       reasoningSlot?.classList.add("llm-reasoning-dropdown-collapsed");
       if (reasoningBtn) reasoningBtn.textContent = "";
+      webAccessBtn?.classList.add("llm-web-btn-collapsed");
+      webAccessSlot?.classList.add("llm-web-dropdown-collapsed");
+      if (webAccessBtn) webAccessBtn.textContent = "";
     };
 
     const applyState = (state: ActionRevealState) => {
@@ -4909,6 +4920,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       reasoningBtn?.classList.add("llm-reasoning-btn-collapsed");
       reasoningSlot?.classList.add("llm-reasoning-dropdown-collapsed");
       if (reasoningBtn) reasoningBtn.textContent = "";
+      webAccessBtn?.classList.add("llm-web-btn-collapsed");
+      webAccessSlot?.classList.add("llm-web-dropdown-collapsed");
+      if (webAccessBtn) webAccessBtn.textContent = "";
 
       setPanelActionLayoutMode(getPanelLayoutMode(state));
     };
@@ -5007,6 +5021,30 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         if (reasoningBtn.disabled) {
           setFloatingMenuOpen(reasoningMenu, "llm-reasoning-menu-open", false);
         }
+      }
+      if (webAccessBtn) {
+        const currentMode = getWebAccessMode();
+        const modeLabel =
+          currentMode === "auto"
+            ? i18n.webAccessModeAuto
+            : currentMode === "academic"
+              ? i18n.webAccessModeAcademic
+              : i18n.webAccessModeOff;
+        const tooltip = `${i18n.webAccessTitle}: ${modeLabel}`;
+        webAccessBtn.dataset.webMode = currentMode;
+        webAccessBtn.disabled = !item;
+        webAccessBtn.setAttribute("aria-disabled", String(!item));
+        webAccessBtn.setAttribute(
+          "aria-pressed",
+          String(currentMode !== "off"),
+        );
+        webAccessBtn.classList.toggle(
+          "llm-web-btn-active",
+          currentMode !== "off",
+        );
+        webAccessBtn.title = tooltip;
+        webAccessBtn.setAttribute("aria-label", tooltip);
+        if (webAccessSlot) webAccessSlot.title = tooltip;
       }
       applyResponsiveActionButtonsLayout();
       updateImagePreview();
@@ -5178,6 +5216,62 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       option.addEventListener("pointerdown", applyEffort);
       option.addEventListener("click", applyEffort);
       reasoningMenu.appendChild(option);
+    }
+  };
+
+  const rebuildWebAccessMenu = () => {
+    if (!webAccessMenu) return;
+    webAccessMenu.innerHTML = "";
+    const currentMode = getWebAccessMode();
+    const doc = body.ownerDocument as Document;
+    appendDropdownInstruction(
+      webAccessMenu,
+      i18n.webAccessTitle,
+      "llm-web-menu-hint",
+    );
+    const options: Array<{ mode: WebAccessMode; label: string; hint: string }> =
+      [
+        {
+          mode: "off",
+          label: i18n.webAccessModeOff,
+          hint: i18n.webAccessModeOffHint,
+        },
+        {
+          mode: "auto",
+          label: i18n.webAccessModeAuto,
+          hint: i18n.webAccessModeAutoHint,
+        },
+        {
+          mode: "academic",
+          label: i18n.webAccessModeAcademic,
+          hint: i18n.webAccessModeAcademicHint,
+        },
+      ];
+    for (const entry of options) {
+      const isSelected = entry.mode === currentMode;
+      const option = createElement(
+        doc,
+        "button",
+        isSelected
+          ? "llm-response-menu-item llm-web-option llm-model-option-selected"
+          : "llm-response-menu-item llm-web-option",
+        {
+          type: "button",
+          textContent: isSelected ? `✓  ${entry.label}` : `    ${entry.label}`,
+          title: entry.hint,
+        },
+      );
+      const applyMode = (e: Event) => {
+        if (!isPrimaryPointerEvent(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setWebAccessMode(entry.mode);
+        setFloatingMenuOpen(webAccessMenu, "llm-web-menu-open", false);
+        updateModelButton();
+      };
+      option.addEventListener("pointerdown", applyMode);
+      option.addEventListener("click", applyMode);
+      webAccessMenu.appendChild(option);
     }
   };
 
@@ -6773,6 +6867,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     closePromptMenu();
     closeHistoryMenu();
     setFloatingMenuOpen(reasoningMenu, "llm-reasoning-menu-open", false);
+    setFloatingMenuOpen(webAccessMenu, "llm-web-menu-open", false);
     updateModelButton();
     rebuildModelMenu();
     if (!modelMenu.childElementCount) {
@@ -6794,9 +6889,23 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     closeRetryModelMenu();
     closePromptMenu();
     closeHistoryMenu();
+    setFloatingMenuOpen(webAccessMenu, "llm-web-menu-open", false);
     rebuildReasoningMenu();
     positionFloatingMenu(body, reasoningMenu, reasoningBtn);
     setFloatingMenuOpen(reasoningMenu, "llm-reasoning-menu-open", true);
+  };
+
+  const openWebAccessMenu = () => {
+    if (!webAccessMenu || !webAccessBtn || webAccessBtn.disabled) return;
+    closeModelMenu();
+    closeSlashMenu();
+    closeRetryModelMenu();
+    closePromptMenu();
+    closeHistoryMenu();
+    setFloatingMenuOpen(reasoningMenu, "llm-reasoning-menu-open", false);
+    rebuildWebAccessMenu();
+    positionFloatingMenu(body, webAccessMenu, webAccessBtn);
+    setFloatingMenuOpen(webAccessMenu, "llm-web-menu-open", true);
   };
 
   const openRetryModelMenu = (anchor: HTMLButtonElement) => {
@@ -6816,6 +6925,15 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     positionFloatingMenu(body, retryModelMenu, anchor);
     setFloatingMenuOpen(retryModelMenu, RETRY_MODEL_MENU_OPEN_CLASS, true);
   };
+
+  if (webAccessMenu) {
+    webAccessMenu.addEventListener("pointerdown", (e: Event) => {
+      e.stopPropagation();
+    });
+    webAccessMenu.addEventListener("mousedown", (e: Event) => {
+      e.stopPropagation();
+    });
+  }
 
   if (modelMenu) {
     modelMenu.addEventListener("pointerdown", (e: Event) => {
@@ -7287,6 +7405,15 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       openReasoningMenu();
     }
   });
+  webAccessBtn?.addEventListener("click", (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isFloatingMenuOpen(webAccessMenu)) {
+      setFloatingMenuOpen(webAccessMenu, "llm-web-menu-open", false);
+    } else {
+      openWebAccessMenu();
+    }
+  });
 
   const doc = body.ownerDocument;
   if (
@@ -7301,6 +7428,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       ) as HTMLDivElement[];
       const reasoningMenus = Array.from(
         doc.querySelectorAll("#llm-reasoning-menu"),
+      ) as HTMLDivElement[];
+      const webAccessMenus = Array.from(
+        doc.querySelectorAll("#llm-web-access-menu"),
       ) as HTMLDivElement[];
       const target = e.target as Node | null;
       const retryButtonTarget = isElementNode(target)
@@ -7350,6 +7480,17 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
             "llm-reasoning-menu-open",
             false,
           );
+        }
+      }
+      for (const webAccessMenuEl of webAccessMenus) {
+        if (!isFloatingMenuOpen(webAccessMenuEl)) continue;
+        const panelRoot = webAccessMenuEl.closest("#llm-main");
+        const button = panelRoot?.querySelector("#llm-web-access-toggle");
+        if (
+          !target ||
+          (!webAccessMenuEl.contains(target) && !button?.contains(target))
+        ) {
+          setFloatingMenuOpen(webAccessMenuEl, "llm-web-menu-open", false);
         }
       }
       for (const retryModelMenuEl of retryModelMenus) {

@@ -13,13 +13,17 @@ export type EvidenceRef = {
   libraryType?: string;
   groupId?: number;
   title: string;
-  kind?: DocumentKind;
+  kind?: DocumentKind | "web";
   sourceRevision?: string;
   /** Portable content hash, checked again before using imported positions. */
   documentHash?: string;
   segmentId?: string;
   text: string;
   locator?: DocumentLocator;
+  /** Online source URL for web/academic grounding citations. */
+  url?: string;
+  domain?: string;
+  source?: string;
 };
 export type DocumentContextResult = {
   text: string;

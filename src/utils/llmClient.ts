@@ -72,6 +72,12 @@ import {
   disableMiniMaxReasoningSplit,
   isMiniMaxReasoningSplitRejection,
 } from "./modelProviderCapabilities";
+import {
+  NativeWebSearchUnsupportedError,
+  extractUrlCitationsFromResponsesNode,
+  isWebSearchToolRejection,
+} from "../modules/webAccess/nativeSupport";
+import type { NativeWebCitation } from "../modules/webAccess/types";
 
 // =============================================================================
 // Types
@@ -140,6 +146,10 @@ export type ChatParams = {
   maxTokens?: number;
   /** Local files to upload and attach when using Responses API */
   attachments?: ChatFileAttachment[];
+  /** Enable provider-native web_search tool on Responses/Codex endpoints. */
+  webSearch?: boolean;
+  onWebSearchStatus?: (status: "searching") => void;
+  onWebCitation?: (citation: NativeWebCitation) => void;
 };
 
 export type ImageGenerationParams = {
@@ -1497,6 +1507,7 @@ function createChatPayloadBuilder(params: {
   effectiveMaxTokens?: number;
   stream: boolean;
   apiReasoning?: ApiReasoningPolicy;
+  webSearch?: boolean;
 }) {
   const {
     model,
@@ -1507,6 +1518,7 @@ function createChatPayloadBuilder(params: {
     effectiveTemperature,
     effectiveMaxTokens,
     stream,
+    webSearch,
   } = params;
   return (reasoningOverride: ReasoningConfig | undefined) => {
     const reasoningPayload = buildReasoningPayload(
@@ -1524,6 +1536,7 @@ function createChatPayloadBuilder(params: {
       ? {
           model,
           ...buildResponsesInput(messages, responseFileIds),
+          ...(webSearch ? { tools: [{ type: "web_search" }] } : {}),
           ...reasoningPayload.extra,
           ...temperatureParam,
           ...buildResponsesTokenParam(effectiveMaxTokens),
@@ -2480,6 +2493,9 @@ export async function callLLMStream(
       temperature: params.temperature,
       images: params.images,
       reasoningEffort: params.reasoningEffort,
+      webSearch: params.webSearch,
+      onWebSearchStatus: params.onWebSearchStatus,
+      onWebCitation: params.onWebCitation,
       onDelta: rawOnDelta,
     });
     return finishNormalizedOutput(rawText);
@@ -2522,6 +2538,7 @@ export async function callLLMStream(
     effectiveTemperature,
     effectiveMaxTokens,
     stream: true,
+    webSearch: useResponses && Boolean(params.webSearch),
   });
   const buildEffectivePayload = (
     reasoningOverride: ReasoningConfig | undefined,
@@ -2715,24 +2732,41 @@ export async function callLLMStream(
   }
 
   // ----- Fallback: fetch-based streaming or non-streaming -----
-  const res = await postWithReasoningFallback({
-    providerConfigId: tokenProviderConfig(params, apiBase, apiKey),
-    url,
-    apiKey,
-    modelName: model,
-    initialReasoning: params.reasoning,
-    apiReasoning,
-    buildPayload,
-    logPayload: (payload) =>
-      logLlmParameterPolicy({
-        provider: "openai-compatible",
-        model,
-        endpointType: useResponses ? "responses" : "chat-completions",
-        payload,
-        parameterSource,
-      }),
-    signal: params.signal,
-  });
+  let res: Response;
+  try {
+    res = await postWithReasoningFallback({
+      providerConfigId: tokenProviderConfig(params, apiBase, apiKey),
+      url,
+      apiKey,
+      modelName: model,
+      initialReasoning: params.reasoning,
+      apiReasoning,
+      buildPayload,
+      logPayload: (payload) =>
+        logLlmParameterPolicy({
+          provider: "openai-compatible",
+          model,
+          endpointType: useResponses ? "responses" : "chat-completions",
+          payload,
+          parameterSource,
+        }),
+      signal: params.signal,
+    });
+  } catch (err) {
+    if (useResponses && params.webSearch) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status = parseHttpStatusFromErrorMessage(msg) || 0;
+      if (isWebSearchToolRejection(status, msg)) {
+        throw new NativeWebSearchUnsupportedError(msg);
+      }
+    }
+    throw err;
+  }
+
+  const responsesStreamOpts = {
+    onWebSearchStatus: params.onWebSearchStatus,
+    onWebCitation: params.onWebCitation,
+  };
 
   if (!res.body) {
     const rawBody = await res.text();
@@ -2742,7 +2776,12 @@ export async function callLLMStream(
     }
     if (useResponses) {
       return finishNormalizedOutput(
-        await parseResponsesStream(rawBody, rawOnDelta, rawOnReasoning),
+        await parseResponsesStream(
+          rawBody,
+          rawOnDelta,
+          rawOnReasoning,
+          responsesStreamOpts,
+        ),
       );
     }
     if (trimmed.startsWith("{")) {
@@ -2766,7 +2805,12 @@ export async function callLLMStream(
   }
 
   const rawText = useResponses
-    ? await parseResponsesStream(res.body, rawOnDelta, rawOnReasoning)
+    ? await parseResponsesStream(
+        res.body,
+        rawOnDelta,
+        rawOnReasoning,
+        responsesStreamOpts,
+      )
     : await parseStreamResponse(res.body, rawOnDelta, rawOnReasoning);
   return finishNormalizedOutput(rawText);
 }
@@ -2851,6 +2895,10 @@ async function parseResponsesStream(
   body: ReadableStream<Uint8Array> | string,
   onDelta: (delta: string) => void,
   onReasoning?: (event: ReasoningEvent) => void,
+  options?: {
+    onWebSearchStatus?: (status: "searching") => void;
+    onWebCitation?: (citation: NativeWebCitation) => void;
+  },
 ): Promise<string> {
   let fullText = "";
   let sawOutputTextDelta = false;
@@ -2859,7 +2907,20 @@ async function parseResponsesStream(
   let sawSummaryFinal = false;
   let sawDetailsFinal = false;
   const emittedImageSources = new Set<string>();
+  const seenCitationUrls = new Set<string>();
   let sawAnswerText = false;
+
+  const emitWebCitations = (node: unknown) => {
+    if (!options?.onWebCitation) return;
+    const found = extractUrlCitationsFromResponsesNode(
+      node,
+      [],
+      seenCitationUrls,
+    );
+    for (const citation of found) {
+      options.onWebCitation(citation);
+    }
+  };
 
   const handleLine = (line: string) => {
     const trimmed = line.trim();
@@ -3009,6 +3070,19 @@ async function parseResponsesStream(
         onDelta(delta);
       };
 
+      if (
+        (parsed.type === "response.output_item.added" &&
+          parsed.item?.type === "web_search_call") ||
+        (typeof parsed.type === "string" &&
+          parsed.type.startsWith("response.web_search_call."))
+      ) {
+        options?.onWebSearchStatus?.("searching");
+      }
+
+      if (parsed.type === "response.output_text.annotation.added") {
+        emitWebCitations(parsedEvent);
+      }
+
       if (parsed.type === "response.output_text.delta" && parsed.delta) {
         sawOutputTextDelta = true;
         sawAnswerText = true;
@@ -3099,6 +3173,12 @@ async function parseResponsesStream(
         parsed.type === "response.output_item.done" ||
         parsed.type === "response.completed"
       ) {
+        if (
+          parsed.type === "response.output_item.done" ||
+          parsed.type === "response.completed"
+        ) {
+          emitWebCitations(parsedEvent);
+        }
         if (parsed.item) {
           emitImageMarkdown(parsed.item);
           for (const content of parsed.item.content || []) {

@@ -25,6 +25,12 @@ import {
   normalizeUiLanguageCode,
   type PanelLang,
 } from "../modules/contextPanel/languages";
+import {
+  NativeWebSearchUnsupportedError,
+  extractUrlCitationsFromResponsesNode,
+  isWebSearchToolRejection,
+} from "../modules/webAccess/nativeSupport";
+import type { NativeWebCitation } from "../modules/webAccess/types";
 
 declare const Zotero: any;
 declare const ztoolkit: any;
@@ -3263,12 +3269,28 @@ function extractOAuthOutputText(value: unknown): string {
 async function parseCodexSSEStream(
   body: ReadableStream<Uint8Array>,
   onDelta?: (delta: string) => void,
+  options?: {
+    onWebSearchStatus?: (status: "searching") => void;
+    onWebCitation?: (citation: NativeWebCitation) => void;
+  },
 ): Promise<string> {
   const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
   let fullText = "";
   const emittedImageMarkdown = new Set<string>();
+  const seenCitationUrls = new Set<string>();
+  const emitCitations = (node: unknown) => {
+    if (!options?.onWebCitation) return;
+    const found = extractUrlCitationsFromResponsesNode(
+      node,
+      [],
+      seenCitationUrls,
+    );
+    for (const citation of found) {
+      options.onWebCitation(citation);
+    }
+  };
 
   const emitImageMarkdown = (value: unknown) => {
     const markdown = extractOAuthOutputImageMarkdown(
@@ -3322,6 +3344,17 @@ async function parseCodexSSEStream(
       return;
     }
     if (
+      (event.type === "response.output_item.added" &&
+        event.item?.type === "web_search_call") ||
+      (typeof event.type === "string" &&
+        event.type.startsWith("response.web_search_call."))
+    ) {
+      options?.onWebSearchStatus?.("searching");
+    }
+    if (event.type === "response.output_text.annotation.added") {
+      emitCitations(event);
+    }
+    if (
       event.type === "response.output_text.delta" &&
       typeof event.delta === "string"
     ) {
@@ -3348,6 +3381,7 @@ async function parseCodexSSEStream(
       event.type === "response.output_item.done" ||
       event.type === "response.completed"
     ) {
+      emitCitations(event);
       if (event.item) {
         emitImageMarkdown(event.item);
         const itemContent = Array.isArray(event.item.content)
@@ -3400,9 +3434,25 @@ async function parseCodexSSEStream(
 function parseCodexSSERaw(
   raw: string,
   onDelta?: (delta: string) => void,
+  options?: {
+    onWebSearchStatus?: (status: "searching") => void;
+    onWebCitation?: (citation: NativeWebCitation) => void;
+  },
 ): string {
   let fullText = "";
   const emittedImageMarkdown = new Set<string>();
+  const seenCitationUrls = new Set<string>();
+  const emitCitations = (node: unknown) => {
+    if (!options?.onWebCitation) return;
+    const found = extractUrlCitationsFromResponsesNode(
+      node,
+      [],
+      seenCitationUrls,
+    );
+    for (const citation of found) {
+      options.onWebCitation(citation);
+    }
+  };
   const emitImageMarkdown = (value: unknown) => {
     const markdown = extractOAuthOutputImageMarkdown(
       value,
@@ -3421,6 +3471,17 @@ function parseCodexSSERaw(
     if (!data || data === "[DONE]") continue;
     try {
       const event = JSON.parse(data);
+      if (
+        (event.type === "response.output_item.added" &&
+          event.item?.type === "web_search_call") ||
+        (typeof event.type === "string" &&
+          event.type.startsWith("response.web_search_call."))
+      ) {
+        options?.onWebSearchStatus?.("searching");
+      }
+      if (event.type === "response.output_text.annotation.added") {
+        emitCitations(event);
+      }
       if (
         event.type === "response.output_text.delta" &&
         typeof event.delta === "string"
@@ -3446,6 +3507,7 @@ function parseCodexSSERaw(
         event.type === "response.output_item.done" ||
         event.type === "response.completed"
       ) {
+        emitCitations(event);
         if (event.item) {
           emitImageMarkdown(event.item);
           const itemContent = Array.isArray(event.item.content)
@@ -3744,6 +3806,10 @@ export async function chatWithProviderOAuth(params: {
   imageGeneration?: boolean;
   /** Wire-level reasoning effort; omitted means the model default. */
   reasoningEffort?: string;
+  /** Enable provider-native web_search tool when supported. */
+  webSearch?: boolean;
+  onWebSearchStatus?: (status: "searching") => void;
+  onWebCitation?: (citation: NativeWebCitation) => void;
   onDelta?: (delta: string) => void;
 }): Promise<string> {
   const cred = await readProviderOAuthCredential(params.provider);
@@ -3767,7 +3833,13 @@ export async function chatWithProviderOAuth(params: {
       store: false,
       stream: true,
     };
-    payload.tools = [{ type: "image_generation" }];
+    const codexTools: Array<Record<string, unknown>> = [
+      { type: "image_generation" },
+    ];
+    if (params.webSearch) {
+      codexTools.push({ type: "web_search" });
+    }
+    payload.tools = codexTools;
     if (params.reasoningEffort) {
       payload.reasoning = { effort: params.reasoningEffort };
     }
@@ -3827,29 +3899,54 @@ export async function chatWithProviderOAuth(params: {
         res = await postCodex();
       }
     }
-    if (!res.ok && payload.reasoning) {
+    if (!res.ok) {
       const errorText = await res.text();
-      if (!isCodexReasoningRejection(res.status, errorText)) {
+      if (params.webSearch && isWebSearchToolRejection(res.status, errorText)) {
+        ztoolkit?.log?.(
+          "AIdea: Codex rejected native web_search tool; falling back to client web retrieval",
+        );
+        throw new NativeWebSearchUnsupportedError(
+          `Codex OAuth HTTP ${res.status}: ${errorText}`,
+        );
+      }
+      if (
+        payload.reasoning &&
+        isCodexReasoningRejection(res.status, errorText)
+      ) {
+        // A rejected effort must not block the answer: retry on the model default.
+        ztoolkit?.log?.(
+          `AIdea: Codex rejected reasoning effort ${params.reasoningEffort}; retrying with the model default`,
+        );
+        delete payload.reasoning;
+        res = await postCodex();
+      } else {
         throw new Error(`Codex OAuth HTTP ${res.status}: ${errorText}`);
       }
-      // A rejected effort must not block the answer: retry on the model default.
-      ztoolkit?.log?.(
-        `AIdea: Codex rejected reasoning effort ${params.reasoningEffort}; retrying with the model default`,
-      );
-      delete payload.reasoning;
-      res = await postCodex();
     }
     if (!res.ok) {
-      throw new Error(`Codex OAuth HTTP ${res.status}: ${await res.text()}`);
+      const retryErrorText = await res.text();
+      if (
+        params.webSearch &&
+        isWebSearchToolRejection(res.status, retryErrorText)
+      ) {
+        throw new NativeWebSearchUnsupportedError(
+          `Codex OAuth HTTP ${res.status}: ${retryErrorText}`,
+        );
+      }
+      throw new Error(`Codex OAuth HTTP ${res.status}: ${retryErrorText}`);
     }
+    const streamOpts = {
+      onWebSearchStatus: params.onWebSearchStatus,
+      onWebCitation: params.onWebCitation,
+    };
     // Stream SSE �?read body incrementally, call onDelta per chunk
     if (res.body) {
-      return parseCodexSSEStream(res.body, params.onDelta);
+      return parseCodexSSEStream(res.body, params.onDelta, streamOpts);
     }
     // Fallback: if body is not a ReadableStream (some Gecko builds),
     // download the full text and parse SSE lines.
     const raw = await res.text();
-    return parseCodexSSERaw(raw, params.onDelta);
+    return parseCodexSSERaw(raw, params.onDelta, streamOpts);
   }
 
   // ---------- GitHub Copilot (via token exchange) ----------
@@ -4006,14 +4103,18 @@ export async function chatWithProviderOAuth(params: {
       payload: responsesPayload,
       signal: params.signal,
     });
+    const copilotStreamOpts = {
+      onWebSearchStatus: params.onWebSearchStatus,
+      onWebCitation: params.onWebCitation,
+    };
     // Reuse the Codex SSE parser — same response.output_text.delta event format
     if (res.body) {
-      return parseCodexSSEStream(res.body, params.onDelta);
+      return parseCodexSSEStream(res.body, params.onDelta, copilotStreamOpts);
     }
     // Fallback: if body is not a ReadableStream (some Gecko builds),
     // download the full text and parse SSE lines.
     const raw = await res.text();
-    return parseCodexSSERaw(raw, params.onDelta);
+    return parseCodexSSERaw(raw, params.onDelta, copilotStreamOpts);
   }
 
   throw new Error(

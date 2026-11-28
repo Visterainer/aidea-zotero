@@ -9,6 +9,9 @@ export type PanelDomRefs = {
   reasoningBtn: HTMLButtonElement | null;
   reasoningSlot: HTMLDivElement | null;
   reasoningMenu: HTMLDivElement | null;
+  webAccessBtn: HTMLButtonElement | null;
+  webAccessSlot: HTMLDivElement | null;
+  webAccessMenu: HTMLDivElement | null;
   actionsRow: HTMLDivElement | null;
   actionsLeft: HTMLDivElement | null;
   actionsRight: HTMLDivElement | null;
@@ -101,6 +104,15 @@ export function getPanelDomRefs(body: Element): PanelDomRefs {
     ) as HTMLDivElement | null,
     reasoningMenu: body.querySelector(
       "#llm-reasoning-menu",
+    ) as HTMLDivElement | null,
+    webAccessBtn: body.querySelector(
+      "#llm-web-access-toggle",
+    ) as HTMLButtonElement | null,
+    webAccessSlot: body.querySelector(
+      "#llm-web-access-dropdown",
+    ) as HTMLDivElement | null,
+    webAccessMenu: body.querySelector(
+      "#llm-web-access-menu",
     ) as HTMLDivElement | null,
     actionsRow: body.querySelector(".llm-actions") as HTMLDivElement | null,
     actionsLeft: body.querySelector(

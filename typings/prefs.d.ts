@@ -120,6 +120,13 @@ declare namespace _ZoteroTypes {
       "apiReasoningCapabilities": string;
       "translateReasoningEffort": string;
       "oauthRiskAccepted": string;
+      "webAccess.mode": string;
+      "webAccess.searchProvider": string;
+      "webAccess.searchApiKey": string;
+      "webAccess.searxngUrl": string;
+      "webAccess.linkCardsEnabled": boolean;
+      "webAccess.readPastedUrls": boolean;
+      "webAccess.jinaFallbackEnabled": boolean;
     };
   }
 }

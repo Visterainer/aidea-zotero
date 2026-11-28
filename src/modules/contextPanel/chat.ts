@@ -181,11 +181,34 @@ import {
   resolveMemoryLibraryID,
   searchMemories,
 } from "../../utils/memoryStore";
+import { getWebAccessSettings } from "../webAccess/prefs";
+import {
+  buildNativeWebSources,
+  canUseNativeWebSearch,
+  prepareWebGrounding,
+} from "../webAccess/webGrounding";
+import {
+  isNativeWebSearchUnsupportedError,
+  nativeWebSearchUnsupportedCache,
+} from "../webAccess/nativeSupport";
+import type {
+  LinkCardMetadata,
+  NativeWebCitation,
+  WebAccessSettings,
+  WebSourceRef,
+} from "../webAccess/types";
+import {
+  enhanceBubbleLinkCards,
+  renderUserTextWithLinks,
+  type LinkCardInteractionHandlers,
+  type LinkCardViewLabels,
+} from "../webAccess/cardView";
 
 const activeStreamingAssistantMessages = new Map<number, Message>();
 // An assistant placeholder may have an ID even though its final UPDATE failed.
 // Like an ID-less turn, it is not safe to replace from SQLite on stream finish.
 const unsavedAssistantMessages = new WeakSet<Message>();
+const chatCardRenderAbortControllers = new WeakMap<Element, AbortController>();
 
 function getAbortController(): new () => AbortController {
   return (
@@ -1404,6 +1427,8 @@ export async function prepareChatRequest(params: {
   historyForLLM: Message[];
   conversationKey: number;
   signal?: AbortSignal;
+  inReader?: boolean;
+  webAccessOverride?: WebAccessSettings;
   setStatusSafely: (
     text: string,
     kind: Parameters<typeof setStatus>[2],
@@ -1413,6 +1438,11 @@ export async function prepareChatRequest(params: {
   llmHistory: ChatMessage[];
   citations: EvidenceRef[];
   documentCoverage: DocumentCoverage[];
+  webSources: WebSourceRef[];
+  useNativeWebSearch: boolean;
+  webDegraded: boolean;
+  webSettings: WebAccessSettings;
+  basePaperTitle: string;
 }> {
   throwIfRequestAborted(params.signal);
   const limits = resolveInputBudget(
@@ -1602,9 +1632,65 @@ export async function prepareChatRequest(params: {
       ztoolkit.log("LLM: memory recall unavailable");
     }
   }
+  const webSettings = params.webAccessOverride || getWebAccessSettings();
+  const basePaperTitle =
+    pool.basePdfTitle ||
+    String(targets[0]?.item?.getField?.("title") || "").trim();
+  const useNativeWebSearch = canUseNativeWebSearch({
+    apiBase: params.apiBase,
+    model: params.model,
+    settings: webSettings,
+    unsupportedCache: nativeWebSearchUnsupportedCache,
+  });
+  let webContextText = "";
+  let webEvidenceRefs: EvidenceRef[] = [];
+  let webSources: WebSourceRef[] = [];
+  let webDegraded = false;
+  if (webSettings.mode !== "off") {
+    const i18n = getPanelI18n();
+    const webTokenBudget = Math.min(
+      2200,
+      Math.max(480, Math.floor(available * 0.25)),
+    );
+    if (!useNativeWebSearch) {
+      params.setStatusSafely(i18n.webSearching, "ready");
+    }
+    try {
+      const grounding = await prepareWebGrounding({
+        question: params.question,
+        settings: webSettings,
+        paperTitle: basePaperTitle,
+        inReader:
+          params.inReader ??
+          Boolean(pool.basePdfItemId && !pool.basePdfRemoved),
+        tokenBudget: webTokenBudget,
+        skipSearch: useNativeWebSearch,
+        signal: params.signal,
+      });
+      webContextText = grounding.contextText;
+      webEvidenceRefs = grounding.evidenceRefs;
+      webSources = grounding.webSources;
+      webDegraded = grounding.degraded;
+      if (grounding.degraded) {
+        params.setStatusSafely(i18n.webDegradedOffline, "warning");
+      } else if (grounding.webSources.length > 0) {
+        params.setStatusSafely(
+          i18n.webFoundSources(grounding.webSources.length),
+          "ready",
+        );
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") throw err;
+      ztoolkit.log("LLM: web grounding unavailable, degrading to offline", err);
+      webDegraded = true;
+      params.setStatusSafely(i18n.webDegradedOffline, "warning");
+    }
+  }
+
   let combinedContext = [
     CITATION_GUIDANCE,
     ...results.map((r) => r.text),
+    webContextText,
     memory,
   ]
     .filter(Boolean)
@@ -1620,10 +1706,23 @@ export async function prepareChatRequest(params: {
     const largest = [...results]
       .sort((a, b) => b.text.length - a.text.length)
       .find((r) => r.evidenceRefs.length);
-    if (!largest)
+    if (!largest) {
+      if (webContextText) {
+        webContextText = "";
+        webEvidenceRefs = [];
+        combinedContext = [
+          CITATION_GUIDANCE,
+          ...results.map((r) => r.text),
+          memory,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        continue;
+      }
       throw new Error(
         "Input budget is too small for the selected material / 当前输入预算不足",
       );
+    }
     const dropped = largest.evidenceRefs.pop()!;
     largest.coverage = {
       ...largest.coverage,
@@ -1639,12 +1738,18 @@ export async function prepareChatRequest(params: {
           (_match, prefix: string) => `${prefix}${largest.coverage.supplied}`,
         );
     else largest.text = "";
-    combinedContext = [CITATION_GUIDANCE, ...results.map((r) => r.text), memory]
+    combinedContext = [
+      CITATION_GUIDANCE,
+      ...results.map((r) => r.text),
+      webContextText,
+      memory,
+    ]
       .filter(Boolean)
       .join("\n\n");
   }
   const citations = [
     ...results.flatMap((r) => r.evidenceRefs),
+    ...webEvidenceRefs,
     ...(params.attachments || [])
       .map(fileEvidence)
       .filter((ref): ref is EvidenceRef => Boolean(ref)),
@@ -1669,6 +1774,7 @@ export async function prepareChatRequest(params: {
     history: historyTokens(llmHistory),
     documents: estimateTokens(formatDocumentContext(combinedContext)),
     evidenceCount: citations.length,
+    webSourceCount: webSources.length,
     coverage: results.map(
       (result) => result.text.match(/Extraction: [^\n]+/)?.[0] || "unavailable",
     ),
@@ -1680,7 +1786,161 @@ export async function prepareChatRequest(params: {
       result.evidenceRefs[0]?.title ||
       String(targets[index].item.getField("title") || "Document"),
   }));
-  return { combinedContext, llmHistory, citations, documentCoverage };
+  return {
+    combinedContext,
+    llmHistory,
+    citations,
+    documentCoverage,
+    webSources,
+    useNativeWebSearch,
+    webDegraded,
+    webSettings,
+    basePaperTitle,
+  };
+}
+
+function mergeUniqueWebSources(
+  existing: WebSourceRef[] | undefined,
+  incoming: WebSourceRef[],
+): WebSourceRef[] | undefined {
+  const out: WebSourceRef[] = [];
+  const seen = new Set<string>();
+  for (const list of [existing || [], incoming]) {
+    for (const item of list) {
+      if (!item?.url) continue;
+      const key = item.url.replace(/\/+$/, "").toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out.length ? out : undefined;
+}
+
+async function streamChatWithWebFallback(params: {
+  question: string;
+  combinedContext: string;
+  llmHistory: ChatMessage[];
+  signal?: AbortSignal;
+  images: string[];
+  attachments: ChatFileAttachment[];
+  model: string;
+  apiBase: string;
+  apiKey: string;
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: string;
+  useNativeWebSearch: boolean;
+  webSettings: WebAccessSettings;
+  basePaperTitle: string;
+  inReader: boolean;
+  assistantMessage: Message;
+  setStatusSafely: (
+    text: string,
+    kind: Parameters<typeof setStatus>[2],
+  ) => void;
+  onDelta: (delta: string) => void;
+}): Promise<string> {
+  const i18n = getPanelI18n();
+  const nativeCitations: NativeWebCitation[] = [];
+  const runStream = (context: string, webSearch: boolean) =>
+    callLLMStream(
+      {
+        prompt: params.question,
+        context,
+        history: params.llmHistory,
+        signal: params.signal,
+        images: params.images,
+        attachments: params.attachments,
+        model: params.model,
+        apiBase: params.apiBase,
+        apiKey: params.apiKey,
+        temperature: params.temperature,
+        maxTokens: params.maxTokens,
+        reasoningEffort: params.reasoningEffort,
+        webSearch,
+        onWebSearchStatus: () => {
+          params.setStatusSafely(i18n.webSearching, "ready");
+        },
+        onWebCitation: (citation) => {
+          nativeCitations.push(citation);
+        },
+      },
+      params.onDelta,
+    );
+
+  let answer: string;
+  try {
+    answer = await runStream(params.combinedContext, params.useNativeWebSearch);
+  } catch (err) {
+    if (
+      !params.useNativeWebSearch ||
+      !isNativeWebSearchUnsupportedError(err) ||
+      params.signal?.aborted
+    ) {
+      throw err;
+    }
+    const baseKey = params.apiBase.trim().toLowerCase();
+    if (baseKey) nativeWebSearchUnsupportedCache.add(baseKey);
+    params.setStatusSafely(i18n.webSearching, "ready");
+    let fallbackContext = params.combinedContext;
+    try {
+      const grounding = await prepareWebGrounding({
+        question: params.question,
+        settings: params.webSettings,
+        paperTitle: params.basePaperTitle,
+        inReader: params.inReader,
+        skipSearch: false,
+        signal: params.signal,
+      });
+      if (grounding.contextText) {
+        fallbackContext = [params.combinedContext, grounding.contextText]
+          .filter(Boolean)
+          .join("\n\n");
+      }
+      if (grounding.evidenceRefs.length || grounding.webSources.length) {
+        params.assistantMessage.contextRefs = {
+          ...params.assistantMessage.contextRefs,
+          citations: [
+            ...(params.assistantMessage.contextRefs?.citations || []),
+            ...grounding.evidenceRefs,
+          ],
+          webSources: mergeUniqueWebSources(
+            params.assistantMessage.contextRefs?.webSources,
+            grounding.webSources,
+          ),
+        };
+      }
+      if (grounding.degraded) {
+        params.setStatusSafely(i18n.webDegradedOffline, "warning");
+      } else if (grounding.webSources.length > 0) {
+        params.setStatusSafely(
+          i18n.webFoundSources(grounding.webSources.length),
+          "ready",
+        );
+      }
+    } catch (fallbackErr) {
+      if ((fallbackErr as { name?: string })?.name === "AbortError") {
+        throw fallbackErr;
+      }
+      params.setStatusSafely(i18n.webDegradedOffline, "warning");
+    }
+    answer = await runStream(fallbackContext, false);
+  }
+
+  if (nativeCitations.length > 0) {
+    const merged = mergeUniqueWebSources(
+      params.assistantMessage.contextRefs?.webSources,
+      buildNativeWebSources(nativeCitations),
+    );
+    if (merged) {
+      params.assistantMessage.contextRefs = {
+        ...params.assistantMessage.contextRefs,
+        webSources: merged,
+      };
+    }
+  }
+  return answer;
 }
 
 function buildContextRefsSnapshot(
@@ -2609,30 +2869,41 @@ async function runEditUserMessageAndRetry(
     );
 
   try {
-    const { combinedContext, llmHistory, citations, documentCoverage } =
-      await prepareChatRequest({
-        item,
-        question,
-        imageCount: Math.min(
-          MAX_SELECTED_IMAGES,
-          screenshotImages.length + generatedImageContext.length,
-        ),
-        fileCount: fileAttachments.length,
-        attachments: nextUserMessage.attachments,
-        paperContexts,
-        apiBase: effectiveRequestConfig.apiBase,
-        apiKey: effectiveRequestConfig.apiKey,
-        conversationKey,
-        setStatusSafely,
-        model: effectiveRequestConfig.model,
-        advanced: effectiveRequestConfig.advanced,
-        historyForLLM,
-        signal: requestAbortController.signal,
-      });
+    const inReader = (body as HTMLElement).dataset?.tabType === "reader";
+    const {
+      combinedContext,
+      llmHistory,
+      citations,
+      documentCoverage,
+      webSources,
+      useNativeWebSearch,
+      webSettings,
+      basePaperTitle,
+    } = await prepareChatRequest({
+      item,
+      question,
+      imageCount: Math.min(
+        MAX_SELECTED_IMAGES,
+        screenshotImages.length + generatedImageContext.length,
+      ),
+      fileCount: fileAttachments.length,
+      attachments: nextUserMessage.attachments,
+      paperContexts,
+      apiBase: effectiveRequestConfig.apiBase,
+      apiKey: effectiveRequestConfig.apiKey,
+      conversationKey,
+      setStatusSafely,
+      model: effectiveRequestConfig.model,
+      advanced: effectiveRequestConfig.advanced,
+      historyForLLM,
+      inReader,
+      signal: requestAbortController.signal,
+    });
     assistantMessage.contextRefs = {
       citations,
       documentCoverage,
       summaryCheckpoint: summaryCheckpointCache.get(conversationKey),
+      ...(webSources.length ? { webSources } : {}),
     };
     refreshChatSafely();
     const refreshedContextRefs = buildContextRefsSnapshot(conversationKey);
@@ -2670,27 +2941,31 @@ async function runEditUserMessageAndRetry(
     let streamedAnswer = "";
     let answer = "";
     try {
-      answer = await callLLMStream(
-        {
-          prompt: question,
-          context: combinedContext,
-          history: llmHistory,
-          signal: panelAbortController?.signal,
-          images: requestImages,
-          attachments: fileAttachments,
-          model: effectiveRequestConfig.model,
-          apiBase: effectiveRequestConfig.apiBase,
-          apiKey: effectiveRequestConfig.apiKey,
-          temperature: effectiveRequestConfig.advanced?.temperature,
-          maxTokens: effectiveRequestConfig.advanced?.maxTokens,
-          reasoningEffort: effectiveRequestConfig.reasoningEffort,
-        },
-        (delta) => {
+      answer = await streamChatWithWebFallback({
+        question,
+        combinedContext,
+        llmHistory,
+        signal: panelAbortController?.signal,
+        images: requestImages,
+        attachments: fileAttachments,
+        model: effectiveRequestConfig.model,
+        apiBase: effectiveRequestConfig.apiBase,
+        apiKey: effectiveRequestConfig.apiKey,
+        temperature: effectiveRequestConfig.advanced?.temperature,
+        maxTokens: effectiveRequestConfig.advanced?.maxTokens,
+        reasoningEffort: effectiveRequestConfig.reasoningEffort,
+        useNativeWebSearch,
+        webSettings,
+        basePaperTitle,
+        inReader,
+        assistantMessage,
+        setStatusSafely,
+        onDelta: (delta) => {
           streamedAnswer += sanitizeText(delta);
           assistantMessage.text = streamedAnswer;
           queueEditPatch();
         },
-      );
+      });
     } finally {
       queueEditPatch.cancel();
     }
@@ -2922,30 +3197,41 @@ async function runRetryLatestAssistantResponse(
     );
 
   try {
-    const { combinedContext, llmHistory, citations, documentCoverage } =
-      await prepareChatRequest({
-        item,
-        question,
-        imageCount: Math.min(
-          MAX_SELECTED_IMAGES,
-          screenshotImages.length + generatedImageContext.length,
-        ),
-        fileCount: fileAttachments.length,
-        attachments: retryPair.userMessage.attachments,
-        paperContexts,
-        apiBase: effectiveRequestConfig.apiBase,
-        apiKey: effectiveRequestConfig.apiKey,
-        conversationKey,
-        setStatusSafely,
-        model: effectiveRequestConfig.model,
-        advanced: effectiveRequestConfig.advanced,
-        historyForLLM,
-        signal: requestAbortController.signal,
-      });
+    const inReader = (body as HTMLElement).dataset?.tabType === "reader";
+    const {
+      combinedContext,
+      llmHistory,
+      citations,
+      documentCoverage,
+      webSources,
+      useNativeWebSearch,
+      webSettings,
+      basePaperTitle,
+    } = await prepareChatRequest({
+      item,
+      question,
+      imageCount: Math.min(
+        MAX_SELECTED_IMAGES,
+        screenshotImages.length + generatedImageContext.length,
+      ),
+      fileCount: fileAttachments.length,
+      attachments: retryPair.userMessage.attachments,
+      paperContexts,
+      apiBase: effectiveRequestConfig.apiBase,
+      apiKey: effectiveRequestConfig.apiKey,
+      conversationKey,
+      setStatusSafely,
+      model: effectiveRequestConfig.model,
+      advanced: effectiveRequestConfig.advanced,
+      historyForLLM,
+      inReader,
+      signal: requestAbortController.signal,
+    });
     assistantMessage.contextRefs = {
       citations,
       documentCoverage,
       summaryCheckpoint: summaryCheckpointCache.get(conversationKey),
+      ...(webSources.length ? { webSources } : {}),
     };
     refreshChatSafely();
     if (isPanelRequestCancelled(body, thisRequestId)) {
@@ -2983,27 +3269,31 @@ async function runRetryLatestAssistantResponse(
 
     let answer = "";
     try {
-      answer = await callLLMStream(
-        {
-          prompt: question,
-          context: combinedContext,
-          history: llmHistory,
-          signal: panelAbortController?.signal,
-          images: requestImages,
-          attachments: fileAttachments,
-          model: effectiveRequestConfig.model,
-          apiBase: effectiveRequestConfig.apiBase,
-          apiKey: effectiveRequestConfig.apiKey,
-          temperature: effectiveRequestConfig.advanced?.temperature,
-          maxTokens: effectiveRequestConfig.advanced?.maxTokens,
-          reasoningEffort: effectiveRequestConfig.reasoningEffort,
-        },
-        (delta) => {
+      answer = await streamChatWithWebFallback({
+        question,
+        combinedContext,
+        llmHistory,
+        signal: panelAbortController?.signal,
+        images: requestImages,
+        attachments: fileAttachments,
+        model: effectiveRequestConfig.model,
+        apiBase: effectiveRequestConfig.apiBase,
+        apiKey: effectiveRequestConfig.apiKey,
+        temperature: effectiveRequestConfig.advanced?.temperature,
+        maxTokens: effectiveRequestConfig.advanced?.maxTokens,
+        reasoningEffort: effectiveRequestConfig.reasoningEffort,
+        useNativeWebSearch,
+        webSettings,
+        basePaperTitle,
+        inReader,
+        assistantMessage,
+        setStatusSafely,
+        onDelta: (delta) => {
           streamedAnswer += sanitizeText(delta);
           assistantMessage.text = streamedAnswer;
           queueRetryPatch();
         },
-      );
+      });
     } finally {
       queueRetryPatch.cancel();
     }
@@ -3272,30 +3562,41 @@ async function runSendQuestion(
   };
 
   try {
-    const { combinedContext, llmHistory, citations, documentCoverage } =
-      await prepareChatRequest({
-        item,
-        question,
-        imageCount: Math.min(
-          MAX_SELECTED_IMAGES,
-          imageCount + generatedImageContext.length,
-        ),
-        fileCount: requestFileAttachments.length,
-        attachments,
-        paperContexts: paperContextsForMessage,
-        apiBase: effectiveRequestConfig.apiBase,
-        apiKey: effectiveRequestConfig.apiKey,
-        conversationKey,
-        setStatusSafely,
-        model: effectiveRequestConfig.model,
-        advanced: effectiveRequestConfig.advanced,
-        historyForLLM,
-        signal: requestAbortController.signal,
-      });
+    const inReader = (body as HTMLElement).dataset?.tabType === "reader";
+    const {
+      combinedContext,
+      llmHistory,
+      citations,
+      documentCoverage,
+      webSources,
+      useNativeWebSearch,
+      webSettings,
+      basePaperTitle,
+    } = await prepareChatRequest({
+      item,
+      question,
+      imageCount: Math.min(
+        MAX_SELECTED_IMAGES,
+        imageCount + generatedImageContext.length,
+      ),
+      fileCount: requestFileAttachments.length,
+      attachments,
+      paperContexts: paperContextsForMessage,
+      apiBase: effectiveRequestConfig.apiBase,
+      apiKey: effectiveRequestConfig.apiKey,
+      conversationKey,
+      setStatusSafely,
+      model: effectiveRequestConfig.model,
+      advanced: effectiveRequestConfig.advanced,
+      historyForLLM,
+      inReader,
+      signal: requestAbortController.signal,
+    });
     assistantMessage.contextRefs = {
       citations,
       documentCoverage,
       summaryCheckpoint: summaryCheckpointCache.get(conversationKey),
+      ...(webSources.length ? { webSources } : {}),
     };
     refreshChatSafely();
     const refreshedContextRefs = buildContextRefsSnapshot(conversationKey);
@@ -3338,26 +3639,30 @@ async function runSendQuestion(
 
     let answer = "";
     try {
-      answer = await callLLMStream(
-        {
-          prompt: question,
-          context: combinedContext,
-          history: llmHistory,
-          signal: panelAbortController?.signal,
-          images: requestImages,
-          attachments: requestFileAttachments,
-          model: effectiveRequestConfig.model,
-          apiBase: effectiveRequestConfig.apiBase,
-          apiKey: effectiveRequestConfig.apiKey,
-          temperature: effectiveRequestConfig.advanced?.temperature,
-          maxTokens: effectiveRequestConfig.advanced?.maxTokens,
-          reasoningEffort: effectiveRequestConfig.reasoningEffort,
-        },
-        (delta) => {
+      answer = await streamChatWithWebFallback({
+        question,
+        combinedContext,
+        llmHistory,
+        signal: panelAbortController?.signal,
+        images: requestImages,
+        attachments: requestFileAttachments,
+        model: effectiveRequestConfig.model,
+        apiBase: effectiveRequestConfig.apiBase,
+        apiKey: effectiveRequestConfig.apiKey,
+        temperature: effectiveRequestConfig.advanced?.temperature,
+        maxTokens: effectiveRequestConfig.advanced?.maxTokens,
+        reasoningEffort: effectiveRequestConfig.reasoningEffort,
+        useNativeWebSearch,
+        webSettings,
+        basePaperTitle,
+        inReader,
+        assistantMessage,
+        setStatusSafely,
+        onDelta: (delta) => {
           assistantMessage.text += sanitizeText(delta);
           queueStreamingPatch();
         },
-      );
+      });
     } finally {
       queueStreamingPatch.cancel();
     }
@@ -3421,6 +3726,116 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
   const bubbleLanguage = getUiLanguageOption(getPanelLang());
   setPromptMenuTarget(null);
   closeActiveUserContextPopover();
+  chatCardRenderAbortControllers.get(chatBox)?.abort();
+  const AbortCtor = getAbortController();
+  const cardRenderAbort = new AbortCtor();
+  chatCardRenderAbortControllers.set(chatBox, cardRenderAbort);
+  const webSettingsForView = getWebAccessSettings();
+  const openExternalWebUrl = (url: string) => {
+    if (!/^(https?|mailto|zotero):/i.test(url)) return;
+    try {
+      (Zotero as unknown as { launchURL?: (u: string) => void }).launchURL?.(
+        url,
+      );
+    } catch (err) {
+      ztoolkit.log("LLM: failed to open link", err);
+    }
+  };
+  const linkCardLabels: LinkCardViewLabels = {
+    sourcesTitle: i18n.webSourcesTitle,
+    expandAll: i18n.webSourcesExpandAll,
+    collapse: i18n.webSourcesCollapse,
+    preview: i18n.webCardPreview,
+    copyLink: i18n.webCardCopyLink,
+    copied: i18n.copied,
+    openInBrowser: i18n.webCardOpenInBrowser,
+    switchToLink: i18n.webCardSwitchToLink,
+    switchToCard: i18n.webCardSwitchToCard,
+    loginRequiredHint: i18n.webCardLoginHint,
+  };
+  const showLinkCardPreviewPopover = (
+    card: LinkCardMetadata,
+    anchor: HTMLElement,
+  ) => {
+    const popover = doc.createElement("div") as HTMLDivElement;
+    popover.className = "llm-user-context-popover llm-link-preview-popover";
+    popover.dataset.preferredWidth = "380";
+
+    const titleEl = doc.createElement("div") as HTMLDivElement;
+    titleEl.className = "llm-link-preview-title";
+    titleEl.textContent = card.title || card.domain;
+    popover.appendChild(titleEl);
+
+    const metaParts = [
+      card.badge,
+      card.authors,
+      card.venue,
+      card.year,
+      card.domain,
+    ].filter(Boolean);
+    if (metaParts.length) {
+      const metaEl = doc.createElement("div") as HTMLDivElement;
+      metaEl.className = "llm-link-preview-meta";
+      metaEl.textContent = [...new Set(metaParts)].join(" · ");
+      popover.appendChild(metaEl);
+    }
+
+    const bodyText = (card.excerpt || card.description || "").trim();
+    if (bodyText) {
+      const excerptEl = doc.createElement("div") as HTMLDivElement;
+      excerptEl.className = "llm-link-preview-excerpt";
+      excerptEl.textContent = bodyText;
+      popover.appendChild(excerptEl);
+    }
+
+    const footerEl = doc.createElement("div") as HTMLDivElement;
+    footerEl.className = "llm-link-preview-footer";
+    const openBtn = doc.createElement("button") as HTMLButtonElement;
+    openBtn.type = "button";
+    openBtn.className = "llm-link-preview-open-btn";
+    openBtn.textContent = i18n.webCardOpenInBrowser;
+    openBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeActiveUserContextPopover();
+      openExternalWebUrl(card.url);
+    });
+    footerEl.appendChild(openBtn);
+    popover.appendChild(footerEl);
+
+    contextPopoverRoot.appendChild(popover);
+    openUserContextPopover({
+      body: chatBox,
+      chatBox,
+      anchor,
+      popover,
+      display: "block",
+      close: () => {
+        popover.remove();
+      },
+    });
+  };
+  const linkCardHandlers: LinkCardInteractionHandlers = {
+    onOpenUrl: openExternalWebUrl,
+    onCopyUrl: (url) => copyTextToClipboard(body, url),
+    onPreviewCard: showLinkCardPreviewPopover,
+  };
+  const persistResolvedMessageCards = (
+    targetMsg: Message,
+    cards: LinkCardMetadata[],
+  ) => {
+    targetMsg.contextRefs = {
+      ...targetMsg.contextRefs,
+      linkCards: cards,
+    };
+    if (targetMsg.messageId) {
+      void updateMessageNode(conversationKey, targetMsg.messageId, {
+        contextRefs: targetMsg.contextRefs as ContextRefsJson,
+      }).catch((err) => {
+        ztoolkit.log("LLM: Failed to persist link card cache", err);
+      });
+    }
+  };
   body
     .querySelectorAll(".llm-user-context-popover, .llm-history-context-popover")
     .forEach((popover: Element) => popover.remove());
@@ -4125,7 +4540,26 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
         contextPopoverRoot.appendChild(filesExpanded);
       }
 
-      bubble.textContent = sanitizeText(msg.text || "");
+      const sanitizedUserText = sanitizeText(msg.text || "");
+      const userUrls = renderUserTextWithLinks(
+        doc,
+        bubble,
+        sanitizedUserText,
+        openExternalWebUrl,
+      );
+      if (webSettingsForView.linkCardsEnabled && userUrls.length > 0) {
+        enhanceBubbleLinkCards({
+          doc,
+          bubble,
+          isUser: true,
+          urls: userUrls.map((url) => ({ url })),
+          cachedCards: msg.contextRefs?.linkCards,
+          labels: linkCardLabels,
+          handlers: linkCardHandlers,
+          signal: cardRenderAbort.signal,
+          onCardsPersisted: (cards) => persistResolvedMessageCards(msg, cards),
+        });
+      }
       const canOpenLegacyPromptMenu = false;
       if (canOpenLegacyPromptMenu && canEditUserMessage) {
         bubble.addEventListener("contextmenu", (e: Event) => {
@@ -4209,6 +4643,34 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
           bubble.appendChild(streamingContent);
         } else {
           renderAssistantMarkdown(bubble);
+          if (webSettingsForView.linkCardsEnabled) {
+            const assistantUrls = (
+              Array.from(bubble.querySelectorAll("a[href]")) as Element[]
+            )
+              .map((a) => ({
+                url: a.getAttribute("href") || "",
+                fallbackTitle: (a.textContent || "").trim() || undefined,
+              }))
+              .filter((entry) => /^https?:\/\//i.test(entry.url));
+            if (
+              assistantUrls.length > 0 ||
+              (msg.contextRefs?.webSources?.length || 0) > 0
+            ) {
+              enhanceBubbleLinkCards({
+                doc,
+                bubble,
+                isUser: false,
+                urls: assistantUrls,
+                webSources: msg.contextRefs?.webSources,
+                cachedCards: msg.contextRefs?.linkCards,
+                labels: linkCardLabels,
+                handlers: linkCardHandlers,
+                signal: cardRenderAbort.signal,
+                onCardsPersisted: (cards) =>
+                  persistResolvedMessageCards(msg, cards),
+              });
+            }
+          }
         }
         bubble.addEventListener("contextmenu", async (e: Event) => {
           const me = e as MouseEvent;

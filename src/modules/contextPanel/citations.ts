@@ -76,6 +76,12 @@ export function citationLabel(ref: EvidenceRef, compact = false): string {
   const fullTitle = ref.title.replace(/[[\]\\\r\n]/g, " ");
   const title =
     compact && fullTitle.length > 32 ? `${fullTitle.slice(0, 31)}…` : fullTitle;
+  if (ref.kind === "web" || ref.url) {
+    const sourceTag = (ref.domain || ref.source || "")
+      .replace(/[[\]\\\r\n]/g, " ")
+      .trim();
+    return compact && sourceTag ? `${title} · ${sourceTag}` : title;
+  }
   if (ref.locator?.kind === "pdf-page")
     return `${title} · ${(ref.locator.pageLabel || `PDF p. ${ref.locator.pageIndex + 1}`).replace(/[[\]\\\r\n]/g, " ")}`;
   if (ref.locator?.kind === "epub-location")
@@ -84,6 +90,7 @@ export function citationLabel(ref: EvidenceRef, compact = false): string {
 }
 
 export function citationSourceUrl(ref: EvidenceRef): string | undefined {
+  if (ref.url && /^https?:\/\//i.test(ref.url)) return ref.url;
   if (!ref.itemKey) return undefined;
   const scope =
     ref.libraryType === "group" && ref.groupId
@@ -111,6 +118,9 @@ export function citationMarkdown(
     const ref = byId.get(id);
     if (!ref) return "";
     const label = citationLabel(ref, !exportMode);
+    if (ref.url && /^https?:\/\//i.test(ref.url)) {
+      return `[${label}](${ref.url})`;
+    }
     const url = exportMode
       ? citationSourceUrl(ref)
       : ref.itemId > 0 || (ref.itemKey && ref.libraryId)
@@ -121,6 +131,12 @@ export function citationMarkdown(
 }
 
 export async function navigateCitation(ref: EvidenceRef): Promise<void> {
+  if (ref.url && /^https?:\/\//i.test(ref.url)) {
+    (Zotero as unknown as { launchURL?: (url: string) => void }).launchURL?.(
+      ref.url,
+    );
+    return;
+  }
   const item =
     ref.itemKey && ref.libraryId
       ? await Zotero.Items.getByLibraryAndKeyAsync(ref.libraryId, ref.itemKey)
@@ -133,7 +149,8 @@ export async function navigateCitation(ref: EvidenceRef): Promise<void> {
     await Zotero.getMainWindow().ZoteroPane.selectItem(item.id);
     return;
   }
-  const adapter = ref.kind ? getDocumentAdapter(ref.kind) : null;
+  const adapter =
+    ref.kind && ref.kind !== "web" ? getDocumentAdapter(ref.kind) : null;
   const revision = await adapter?.getSourceRevision?.(item);
   const location = ref.documentHash
     ? (await documentFingerprint(item)) === ref.documentHash
@@ -165,6 +182,7 @@ export async function evidenceForExport(
   };
   return Promise.all(
     refs.map(async (ref) => {
+      if (ref.kind === "web" || ref.url) return ref;
       if (!ref.itemId && !(ref.itemKey && ref.libraryId)) return ref;
       try {
         const item =

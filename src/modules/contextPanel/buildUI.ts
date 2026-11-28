@@ -1537,6 +1537,17 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     menuClassName: "llm-reasoning-menu",
     disabled: !hasItem,
   });
+  const { slot: webAccessDropdown } = createActionDropdown(doc, {
+    slotId: "llm-web-access-dropdown",
+    slotClassName: "llm-web-dropdown llm-web-dropdown-collapsed",
+    buttonId: "llm-web-access-toggle",
+    buttonClassName:
+      "llm-shortcut-btn llm-action-btn llm-action-btn-secondary llm-web-btn llm-web-btn-collapsed",
+    buttonText: "",
+    menuId: "llm-web-access-menu",
+    menuClassName: "llm-web-menu",
+    disabled: !hasItem,
+  });
 
   const sendBtn = createElement(
     doc,
@@ -1581,7 +1592,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   const newChatSlot = createElement(doc, "div", "llm-action-slot");
   newChatSlot.appendChild(newChatBtn);
 
-  // Order: new chat, upload, screenshot, add text, model, reasoning
+  // Order: new chat, upload, screenshot, add text, model, reasoning, web access
   actionsLeft.append(
     newChatSlot,
     uploadSlot,
@@ -1589,6 +1600,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     selectTextSlot,
     modelDropdown,
     reasoningDropdown,
+    webAccessDropdown,
   );
   actionsRight.append(sendSlot);
   actionsRow.append(actionsLeft, actionsRight);

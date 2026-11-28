@@ -12,6 +12,7 @@ import type {
   DocumentPresentation,
   DocumentStructure,
 } from "./document/types";
+import type { LinkCardMetadata, WebSourceRef } from "../webAccess/types";
 
 export type SelectedTextSource = "pdf" | "model";
 export type SelectedTextContext = {
@@ -65,6 +66,8 @@ export interface Message {
     citations?: EvidenceRef[];
     documentCoverage?: DocumentCoverage[];
     unavailableAttachments?: string[];
+    webSources?: WebSourceRef[];
+    linkCards?: LinkCardMetadata[];
   };
   streaming?: boolean;
 }

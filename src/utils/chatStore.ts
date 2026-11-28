@@ -15,6 +15,10 @@ import type {
   GlobalConversationSummary,
 } from "../modules/contextPanel/types";
 import type { DocumentContextRef } from "../modules/contextPanel/document/types";
+import type {
+  LinkCardMetadata,
+  WebSourceRef,
+} from "../modules/webAccess/types";
 import {
   GLOBAL_CONVERSATION_KEY_BASE,
   PAPER_CONVERSATION_KEY_BASE,
@@ -43,6 +47,8 @@ export type ContextRefsJson = {
   citations?: EvidenceRef[];
   documentCoverage?: DocumentCoverage[];
   unavailableAttachments?: string[];
+  webSources?: WebSourceRef[];
+  linkCards?: LinkCardMetadata[];
 };
 
 export type StoredChatMessage = {

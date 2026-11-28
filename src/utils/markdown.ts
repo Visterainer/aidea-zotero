@@ -931,6 +931,67 @@ function renderInline(text: string): string {
     },
   );
 
+  // 9b. Bare HTTP(S) URLs outside code/math/images/markdown-links.
+  // Input is already HTML-escaped (step 5), so preserve `&amp;` entities while
+  // trimming trailing sentence punctuation and unmatched closing brackets.
+  result = result.replace(
+    /(^|[\s(>（【《「『：:，,；;])((?:https?:\/\/)[^\s<>"'`，。！？；：、（）【】《》「」『』]+)/gi,
+    (fullMatch, prefix: string, rawUrl: string) => {
+      if (tokenPattern.test(rawUrl)) return fullMatch;
+      let cleanUrl = rawUrl;
+      let suffix = "";
+      while (cleanUrl.length > 0) {
+        if (cleanUrl.endsWith("&quot;") || cleanUrl.endsWith("&#039;")) {
+          const entLen = 6;
+          suffix = cleanUrl.slice(-entLen) + suffix;
+          cleanUrl = cleanUrl.slice(0, -entLen);
+          continue;
+        }
+        if (cleanUrl.endsWith("&lt;") || cleanUrl.endsWith("&gt;")) {
+          const entLen = 4;
+          suffix = cleanUrl.slice(-entLen) + suffix;
+          cleanUrl = cleanUrl.slice(0, -entLen);
+          continue;
+        }
+        const last = cleanUrl[cleanUrl.length - 1];
+        // Do not strip `;` that closes an HTML entity such as `&amp;`.
+        if (last === ";" && /&[a-z0-9#]+;$/i.test(cleanUrl)) {
+          break;
+        }
+        if (/[.,;:!?，。！？；：、》」』】）]/.test(last)) {
+          suffix = last + suffix;
+          cleanUrl = cleanUrl.slice(0, -1);
+          continue;
+        }
+        if (last === ")") {
+          const opens = (cleanUrl.match(/\(/g) || []).length;
+          const closes = (cleanUrl.match(/\)/g) || []).length;
+          if (closes > opens) {
+            suffix = last + suffix;
+            cleanUrl = cleanUrl.slice(0, -1);
+            continue;
+          }
+        }
+        if (last === "]") {
+          const opens = (cleanUrl.match(/\[/g) || []).length;
+          const closes = (cleanUrl.match(/\]/g) || []).length;
+          if (closes > opens) {
+            suffix = last + suffix;
+            cleanUrl = cleanUrl.slice(0, -1);
+            continue;
+          }
+        }
+        break;
+      }
+      if (!/^https?:\/\/[^/\s]+/i.test(cleanUrl) || !isSafeLinkUrl(cleanUrl)) {
+        return fullMatch;
+      }
+      return `${prefix}${protect(
+        `<a href="${cleanUrl}" target="_blank" rel="noopener">${cleanUrl}</a>`,
+      )}${suffix}`;
+    },
+  );
+
   // 10. Italic (*...* and _..._ outside words)
   result = applyItalics(result);
 

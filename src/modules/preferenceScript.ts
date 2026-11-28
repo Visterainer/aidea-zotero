@@ -42,6 +42,17 @@ import {
 } from "../utils/reasoningEffort";
 import { clearSelectionTranslateColdStartFallbackState } from "./contextPanel/selectionTranslateColdStart";
 import { AUTHOR_PROFILE_SETTINGS_I18N } from "./authorProfiles/i18n";
+import { getWebAccessSettingsCopy } from "./webAccess/i18n";
+import {
+  getWebAccessSettings,
+  setWebJinaFallbackEnabled,
+  setWebLinkCardsEnabled,
+  setWebReadPastedUrls,
+  setWebSearchApiKey,
+  setWebSearchProvider,
+  setWebSearxngUrl,
+} from "./webAccess/prefs";
+import type { WebSearchProviderId } from "./webAccess/types";
 import {
   getOAuthEnvUpdateMode,
   refreshOAuthEnvUpdateSchedulerMode,
@@ -1391,7 +1402,8 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     customApiBasePlaceholder: "उदाहरण: http://127.0.0.1:11434/v1/",
     customApiBaseHint: "OpenAI-संगत endpoint, जो /v1/ पर समाप्त होना चाहिए।",
     customApiKey: "API Key",
-    customApiKeyPlaceholder: "वैकल्पिक; खाली होने पर Authorization नहीं भेजा जाएगा",
+    customApiKeyPlaceholder:
+      "वैकल्पिक; खाली होने पर Authorization नहीं भेजा जाएगा",
     customApiKeyHint: "स्थानीय Zotero सेटिंग्स में सहेजा जाएगा।",
     customModel: "मॉडल *",
     customModelPlaceholder: "उदाहरण: llama3.1, deepseek-chat",
@@ -1401,7 +1413,8 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     fetchModelsDone: "{n} मॉडल मिले",
     fetchModelsFailed: "मॉडल लाने में विफल: {msg}",
     fetchModelsEmpty: "Endpoint ने कोई मॉडल वापस नहीं किया",
-    customModeDisabled: "कस्टम API मोड सक्षम करने के लिए API Base URL और Model भरें।",
+    customModeDisabled:
+      "कस्टम API मोड सक्षम करने के लिए API Base URL और Model भरें।",
     customModeMissing: "अभी बाकी है: {fields}",
     customModeReady: "कस्टम API मोड तैयार है।",
     installEnv: "Environment इंस्टॉल/अपडेट करें",
@@ -3240,6 +3253,7 @@ export async function bootstrapSettingTab(
     | "basic"
     | "connectionMode"
     | "models"
+    | "webAccess"
     | "selectionTranslate"
     | "advanced"
     | "console"
@@ -3248,6 +3262,7 @@ export async function bootstrapSettingTab(
     "basic",
     "connectionMode",
     "models",
+    "webAccess",
     "selectionTranslate",
     "advanced",
     "console",
@@ -7720,12 +7735,181 @@ export async function bootstrapSettingTab(
   // ── Move authCards, accountsBox into OAuth panel ──
   oauthPanel.append(oauthEnvUpdateModeField, authCards, accountsBox);
 
+  // ── Web Access & Link Cards collapsible section ──
+  const webAccessCopy = getWebAccessSettingsCopy(lang);
+  const webAccessState = getWebAccessSettings();
+  const webAccessGroup = createEl(doc, "div", "llm-set-card");
+  const webAccessTitle = createEl(
+    doc,
+    "div",
+    "llm-set-title llm-set-collapsible-toggle",
+    webAccessCopy.sectionTitle,
+  );
+  webAccessTitle.id = `${config.addonRef}-web-access-title`;
+  const webAccessBody = createEl(doc, "div", "llm-set-collapsible-body");
+  applyCollapsibleState(webAccessTitle, webAccessBody, "webAccess");
+  webAccessTitle.addEventListener("click", () => {
+    toggleCollapsibleState(webAccessTitle, webAccessBody, "webAccess");
+  });
+  const webAccessWrap = createEl(doc, "div", "llm-tr-section-body");
+  const webAccessHint = createEl(
+    doc,
+    "div",
+    "llm-set-hint",
+    webAccessCopy.sectionHint,
+  );
+
+  const makeWebCheckboxField = (
+    id: string,
+    labelText: string,
+    hintText: string,
+    checked: boolean,
+    onChange: (next: boolean) => void,
+  ) => {
+    const field = createEl(doc, "div", "llm-set-field");
+    const label = createEl(doc, "label", "llm-tr-checkbox-label");
+    const input = createEl(
+      doc,
+      "input",
+      "llm-set-checkbox",
+    ) as HTMLInputElement;
+    input.id = id;
+    input.type = "checkbox";
+    input.checked = checked;
+    input.addEventListener("change", () => onChange(input.checked));
+    label.append(input, createEl(doc, "span", "", labelText));
+    const hint = createEl(doc, "div", "llm-set-hint", hintText);
+    field.append(label, hint);
+    return field;
+  };
+
+  const webLinkCardsField = makeWebCheckboxField(
+    `${config.addonRef}-web-link-cards`,
+    webAccessCopy.linkCardsLabel,
+    webAccessCopy.linkCardsHint,
+    webAccessState.linkCardsEnabled,
+    (checked) => setWebLinkCardsEnabled(checked),
+  );
+  const webReadUrlsField = makeWebCheckboxField(
+    `${config.addonRef}-web-read-urls`,
+    webAccessCopy.readPastedUrlsLabel,
+    webAccessCopy.readPastedUrlsHint,
+    webAccessState.readPastedUrls,
+    (checked) => setWebReadPastedUrls(checked),
+  );
+  const webJinaField = makeWebCheckboxField(
+    `${config.addonRef}-web-jina-fallback`,
+    webAccessCopy.jinaFallbackLabel,
+    webAccessCopy.jinaFallbackHint,
+    webAccessState.jinaFallbackEnabled,
+    (checked) => setWebJinaFallbackEnabled(checked),
+  );
+
+  const webProviderField = createEl(doc, "div", "llm-set-field");
+  const webProviderLabel = createEl(
+    doc,
+    "label",
+    "llm-set-label",
+    webAccessCopy.providerLabel,
+  );
+  const webProviderSelect = createEl(
+    doc,
+    "select",
+    "llm-set-input",
+  ) as HTMLSelectElement;
+  webProviderSelect.id = `${config.addonRef}-web-search-provider`;
+  const webProviderOptions: Array<{
+    value: WebSearchProviderId;
+    label: string;
+  }> = [
+    { value: "auto", label: webAccessCopy.providerAuto },
+    { value: "serper", label: webAccessCopy.providerSerper },
+    { value: "tavily", label: webAccessCopy.providerTavily },
+    { value: "bocha", label: webAccessCopy.providerBocha },
+    { value: "brave", label: webAccessCopy.providerBrave },
+    { value: "searxng", label: webAccessCopy.providerSearxng },
+  ];
+  for (const opt of webProviderOptions) {
+    const el = createEl(doc, "option", "", opt.label) as HTMLOptionElement;
+    el.value = opt.value;
+    webProviderSelect.appendChild(el);
+  }
+  webProviderSelect.value = webAccessState.provider;
+  webProviderField.append(webProviderLabel, webProviderSelect);
+
+  const webApiKeyField = createEl(doc, "div", "llm-set-field");
+  const webApiKeyLabel = createEl(
+    doc,
+    "label",
+    "llm-set-label",
+    webAccessCopy.apiKeyLabel,
+  );
+  const webApiKeyInput = createEl(
+    doc,
+    "input",
+    "llm-set-input",
+  ) as HTMLInputElement;
+  webApiKeyInput.id = `${config.addonRef}-web-search-apikey`;
+  webApiKeyInput.type = "password";
+  webApiKeyInput.placeholder = webAccessCopy.apiKeyPlaceholder;
+  webApiKeyInput.value = webAccessState.apiKey;
+  webApiKeyInput.addEventListener("change", () => {
+    setWebSearchApiKey(webApiKeyInput.value);
+  });
+  webApiKeyField.append(webApiKeyLabel, webApiKeyInput);
+
+  const webSearxngField = createEl(doc, "div", "llm-set-field");
+  const webSearxngLabel = createEl(
+    doc,
+    "label",
+    "llm-set-label",
+    webAccessCopy.searxngUrlLabel,
+  );
+  const webSearxngInput = createEl(
+    doc,
+    "input",
+    "llm-set-input",
+  ) as HTMLInputElement;
+  webSearxngInput.id = `${config.addonRef}-web-searxng-url`;
+  webSearxngInput.type = "text";
+  webSearxngInput.placeholder = webAccessCopy.searxngUrlPlaceholder;
+  webSearxngInput.value = webAccessState.searxngUrl;
+  webSearxngInput.addEventListener("change", () => {
+    setWebSearxngUrl(webSearxngInput.value);
+  });
+  webSearxngField.append(webSearxngLabel, webSearxngInput);
+
+  const syncWebProviderFieldsVisibility = () => {
+    const selected = webProviderSelect.value as WebSearchProviderId;
+    webApiKeyField.style.display =
+      selected !== "auto" && selected !== "searxng" ? "" : "none";
+    webSearxngField.style.display = selected === "searxng" ? "" : "none";
+  };
+  syncWebProviderFieldsVisibility();
+  webProviderSelect.addEventListener("change", () => {
+    setWebSearchProvider(webProviderSelect.value as WebSearchProviderId);
+    syncWebProviderFieldsVisibility();
+  });
+
+  webAccessWrap.append(
+    webAccessHint,
+    webLinkCardsField,
+    webReadUrlsField,
+    webJinaField,
+    webProviderField,
+    webApiKeyField,
+    webSearxngField,
+  );
+  webAccessBody.appendChild(webAccessWrap);
+  webAccessGroup.append(webAccessTitle, webAccessBody);
+
   // ── Final assembly — optimized section order ──
   basicBody.appendChild(langBox);
   basicBox.append(basicTitle, basicBody);
   root.appendChild(basicBox);
   root.appendChild(connectionModeBox);
   root.appendChild(modelsBox);
+  root.appendChild(webAccessGroup);
   root.appendChild(selectionTranslateGroup);
   root.appendChild(advancedGroup);
   root.appendChild(consoleSection);
