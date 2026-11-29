@@ -55,6 +55,15 @@ export function normalizeHttpUrl(raw: string): string | null {
   }
 }
 
+/** URL parsing already canonicalizes scheme and host. Preserve resource identity. */
+export function webUrlKey(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
 function parseIpv4Octets(
   hostname: string,
 ): [number, number, number, number] | null {
@@ -89,13 +98,23 @@ function parseIpv4Octets(
 }
 
 function isPrivateIpv4(octets: [number, number, number, number]): boolean {
-  const [a, b] = octets;
+  const [a, b, c] = octets;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
   if (a === 198 && (b === 18 || b === 19)) return true; // benchmark
+  if (
+    a === 192 &&
+    ((b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99))
+  )
+    return true;
+  if (
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  )
+    return true;
   if (a >= 224) return true; // multicast / reserved
   return false;
 }
@@ -149,17 +168,12 @@ export function isBlockedPrivateHost(hostname: string): boolean {
         lo & 0xff,
       ]);
     }
-    const firstHextet = normalized.split(":")[0] || "";
-    const firstVal = Number.parseInt(firstHextet, 16);
-    if (Number.isFinite(firstVal)) {
-      // Unique local fc00::/7 (0xfc00 - 0xfdff)
-      if ((firstVal & 0xfe00) === 0xfc00) return true;
-      // Link-local fe80::/10 (0xfe80 - 0xfebf)
-      if ((firstVal & 0xffc0) === 0xfe80) return true;
-      // Multicast ff00::/8
-      if ((firstVal & 0xff00) === 0xff00) return true;
-    }
-    return false;
+    // Only globally routed unicast, excluding documentation and transition ranges.
+    const first = Number.parseInt(normalized.split(":")[0], 16);
+    return (
+      !(first >= 0x2000 && first <= 0x3fff) ||
+      /^(?:2001:(?:0:|:|db8:)|2002:)/i.test(normalized)
+    );
   }
 
   // Reject bare single-label hostnames (e.g. http://intranet/secret)

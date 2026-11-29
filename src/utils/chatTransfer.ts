@@ -1,4 +1,8 @@
 import {
+  getDisplayDomain,
+  isSafePublicHttpUrl,
+} from "../modules/webAccess/urlSafety";
+import {
   initAttachmentRefStore,
   reconcileConversationAttachmentRefs,
 } from "./attachmentRefStore";
@@ -356,12 +360,18 @@ function localMessage(row: Row, idMap: Map<number, string>): TransferMessage {
   const citations =
     saved.citations ||
     (refs.citations || []).map((ref: Row) => {
-      const source = transferSource(Zotero.Items.get(ref.itemId)) || {
+      const source = (ref.itemId &&
+        transferSource(Zotero.Items.get(ref.itemId))) || {
         library: null,
         key: "",
         title: String(ref.title || "Unavailable source"),
       };
-      return { id: ref.id, text: ref.text || "", source };
+      return {
+        id: ref.id,
+        text: ref.text || "",
+        source,
+        ...(ref.url && isSafePublicHttpUrl(ref.url) ? { url: ref.url } : {}),
+      };
     });
   const attachments = json(row.attachments_json, []);
   const names = attachments.map((a: Row) => String(a.name || "Attachment"));
@@ -389,6 +399,7 @@ function localMessage(row: Row, idMap: Map<number, string>): TransferMessage {
       row.selected_text ? [row.selected_text] : [],
     ),
     citations,
+    ...(refs.webSources?.length ? { webSources: refs.webSources } : {}),
     missingAttachments: saved.missingAttachments || names,
     ...(saved.resources ? { resources: saved.resources } : {}),
   };
@@ -706,7 +717,7 @@ async function planImport(
       if (same) {
         mapped.set(m.uuid, same.id);
         result.duplicates++;
-        if (m.resources?.length || m.citations.length)
+        if (m.resources?.length || m.citations.length || m.webSources?.length)
           resourceRows.push({ id: same.id, message: m });
         continue;
       }
@@ -723,6 +734,13 @@ async function planImport(
       for (const citation of m.citations) {
         const item = await resolveSource(citation.source, libraryID);
         citations.push({
+          ...(citation.url
+            ? {
+                kind: "web",
+                url: citation.url,
+                domain: getDisplayDomain(citation.url),
+              }
+            : {}),
           id: citation.id,
           text: citation.text,
           title: citation.source.title,
@@ -740,6 +758,7 @@ async function planImport(
         });
       }
       const refs = JSON.stringify({
+        ...(m.webSources?.length ? { webSources: m.webSources } : {}),
         citations,
         unavailableAttachments: m.missingAttachments,
       });
@@ -795,7 +814,7 @@ async function planImport(
       byOrigin.set(origin, variants);
       occupied.add(assignedUUID);
       result.messages++;
-      if (m.resources?.length || m.citations.length)
+      if (m.resources?.length || m.citations.length || m.webSources?.length)
         resourceRows.push({ id, message: m });
     }
     // Preserve every existing active edge. Fill only absent selections.
@@ -867,6 +886,9 @@ export async function importChatArchive(
         )[0];
         const refs = {
           ...json(record.context_refs_json, {}),
+          ...(message.webSources?.length
+            ? { webSources: message.webSources }
+            : {}),
           ...(restored ? { unavailableAttachments: restored.missing } : {}),
         };
         // Reimporting an older archive may fill files, but must not erase newer
@@ -917,7 +939,10 @@ export async function importChatArchive(
                   c.source.library === libraryIdentity(libraryID)
                     ? libraryID
                     : undefined),
-                kind: c.source.kind,
+                kind: c.url ? "web" : c.source.kind,
+                ...(c.url
+                  ? { url: c.url, domain: getDisplayDomain(c.url) }
+                  : {}),
                 // Enrich source-only archives without erasing a local answer's
                 // still-bound native position. Never copy it to another item.
                 ...(!c.documentHash && item && previous?.itemId === item.id

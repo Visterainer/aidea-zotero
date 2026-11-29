@@ -108,8 +108,8 @@ function loadNoticeRuntime(prefs = new Map<string, unknown>(), lang = "en-US") {
 }
 
 describe("one-time update notice", function () {
-  it("uses the v4.0.2 notice id matching the package version", function () {
-    assert.equal(NOTICE_ID, "v4.0.2-batch-pdf-persian-v1");
+  it("uses the v4.1.0 notice id matching the package version", function () {
+    assert.equal(NOTICE_ID, "v4.1.0-web-search-v1");
     assert.isTrue(NOTICE_ID.startsWith(`v${version}-`));
   });
 
@@ -161,29 +161,13 @@ describe("one-time update notice", function () {
       );
     }
 
-    const english = CURRENT_UPDATE_NOTICE_COPIES["en-US"];
-    assert.deepEqual(
-      english.alsoItems?.map((item) => item.label),
-      [
-        "Batch translation and queue recovery",
-        "Persian support",
-        "Updated translation environment",
-        "Scans and tables",
-      ],
-    );
-    assert.include(english.alsoItems?.[0].text, "select Continue");
-    assert.include(english.alsoItems?.[1].text, "right to left");
-    assert.include(english.alsoItems?.[2].text, "verified dependency versions");
-    assert.include(english.alsoItems?.[3].text, "before OCR");
-    const chinese = CURRENT_UPDATE_NOTICE_COPIES["zh-CN"];
-    assert.deepEqual(
-      chinese.alsoItems?.map((item) => item.label),
-      ["批量翻译与队列恢复", "波斯语支持", "新版翻译环境", "扫描件与表格"],
-    );
-    assert.include(chinese.alsoItems?.[0].text, "「继续」");
-    assert.include(chinese.alsoItems?.[1].text, "从右向左");
-    assert.include(chinese.alsoItems?.[2].text, "安装/更新翻译环境");
-    assert.include(chinese.alsoItems?.[3].text, "纠正扫描方向");
+    for (const { uiCode } of UI_LANGUAGE_OPTIONS) {
+      const { lead, alsoItems } = CURRENT_UPDATE_NOTICE_COPIES[uiCode];
+      assert.include(alsoItems?.[1].text, "arXiv", uiCode);
+      assert.include(alsoItems?.[1].text, "Crossref", uiCode);
+      if (uiCode === "en-US") assert.include(lead, "off by default");
+      if (uiCode === "zh-CN") assert.include(lead, "默认关闭");
+    }
   });
 
   describe("one-time update notice runtime", function () {
@@ -205,7 +189,7 @@ describe("one-time update notice", function () {
 
     it("shows the new version after an old notice and persists confirmation across restart", function () {
       const prefs = new Map<string, unknown>([
-        [noticePref, "v3.6.1-reading-guidance-gemini-removal-v1"],
+        [noticePref, "v4.0.2-batch-pdf-persian-v1"],
       ]);
       const runtime = loadNoticeRuntime(prefs);
       runtime.show();

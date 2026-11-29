@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · **Deutsch** · [Español](./es.md) · [Русский](./ru.md) · [Português](./pt.md) · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-Für AIdea 4.0.2 in Zotero 7–10. Verbinden Sie ein Modell, stellen Sie eine Frage zu § 3.2.1 von *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* und erzeugen Sie ein englisch-chinesisches PDF. Die Adressen in den Beispielen sind Platzhalter.
+Für AIdea 4.1.0 in Zotero 7–10. Verbinden Sie ein Modell, stellen Sie eine Frage zu § 3.2.1 von _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ und erzeugen Sie ein englisch-chinesisches PDF. Die Adressen in den Beispielen sind Platzhalter.
 
 ## Inhalt
 
@@ -99,7 +99,7 @@ Im Leser erscheint der aktuelle PDF- oder EPUB-Titel am Eingabefeld. Im Biblioth
 
 ### Die Verbindung an einer Textstelle prüfen
 
-Öffnen Sie *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* bei § 3.2.1 und fügen Sie Gleichung (1) hinzu. Fragen Sie: „Warum wird das Skalarprodukt in Abbildung 2 durch √dₖ geteilt? Welche Varianz wird angenommen?“ Prüfen Sie die Quellenangabe im PDF. Bei EPUB öffnet sie die entsprechende Stelle. Ist nur ein Auszug oder Abstract verfügbar, fügen Sie den fehlenden Absatz hinzu. Fragen Sie anschließend, was sich bei einer anderen Varianz ändert.
+Öffnen Sie _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ bei § 3.2.1 und fügen Sie Gleichung (1) hinzu. Fragen Sie: „Warum wird das Skalarprodukt in Abbildung 2 durch √dₖ geteilt? Welche Varianz wird angenommen?“ Prüfen Sie die Quellenangabe im PDF. Bei EPUB öffnet sie die entsprechende Stelle. Ist nur ein Auszug oder Abstract verfügbar, fügen Sie den fehlenden Absatz hinzu. Fragen Sie anschließend, was sich bei einer anderen Varianz ändert.
 
 [![Abbildung 2 neben einer Beispielantwort zur Skalierung in Gleichung (1).](../../site/public/media/reader/window-chat-en-US.jpg)](../../site/public/media/reader/window-chat-en-US.jpg)
 
@@ -107,7 +107,7 @@ Abbildung 2 neben einer Beispielantwort zur Skalierung in Gleichung (1).
 
 ### Ein Architekturdiagramm für einen Vortrag erstellen
 
-Im Zotero-Test erzeugte **gpt-6.1-sol** über **ChatGPT OAuth (Codex)** ein Bild. Wählen Sie ein Modell mit Bildgenerierung und laden Sie *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* über die Büroklammer als PDF hoch. Ein Beispielauftrag:
+Im Zotero-Test erzeugte **gpt-6.1-sol** über **ChatGPT OAuth (Codex)** ein Bild. Wählen Sie ein Modell mit Bildgenerierung und laden Sie _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ über die Büroklammer als PDF hoch. Ein Beispielauftrag:
 
 > Erstelle aus Abschnitt 3 ein 16:9-Diagramm des Transformers für eine wissenschaftliche Präsentation. Nutze einen elfenbeinfarbenen Hintergrund und große englische Beschriftungen. Zeichne Encoder und Decoder als kobaltblaue und zinnoberrote Stapel mit ×6. Zeige Einbettungen, Positionskodierung, K und V vom Encoder und Q vom Decoder zur Cross-Attention. Schließe mit der Wahrscheinlichkeitsverteilung für das nächste Token. Gib das Bild aus.
 

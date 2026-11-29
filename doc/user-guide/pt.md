@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · [Deutsch](./de.md) · [Español](./es.md) · [Русский](./ru.md) · **Português** · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-Para o AIdea 4.0.2 no Zotero 7–10. Ligue um modelo, faça uma pergunta sobre a secção 3.2.1 de *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* e produza um PDF bilingue em inglês e chinês. Os endereços são exemplos.
+Para o AIdea 4.1.0 no Zotero 7–10. Ligue um modelo, faça uma pergunta sobre a secção 3.2.1 de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ e produza um PDF bilingue em inglês e chinês. Os endereços são exemplos.
 
 ## Índice
 
@@ -99,7 +99,7 @@ No leitor, o título do PDF ou EPUB aparece junto à caixa de texto. Na bibliote
 
 ### Testar a ligação com um excerto
 
-Abra *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* na secção 3.2.1 e junte a equação (1). Pergunte «Por que se divide o produto escalar da figura 2 por √dₖ? Que variância se assume?». Abra a citação e confira-a no PDF ou no excerto do EPUB. Se o modelo receber apenas um excerto ou o resumo, acrescente o parágrafo em falta. Pergunte o que muda se a variância não for unitária.
+Abra _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ na secção 3.2.1 e junte a equação (1). Pergunte «Por que se divide o produto escalar da figura 2 por √dₖ? Que variância se assume?». Abra a citação e confira-a no PDF ou no excerto do EPUB. Se o modelo receber apenas um excerto ou o resumo, acrescente o parágrafo em falta. Pergunte o que muda se a variância não for unitária.
 
 [![Figura 2 junto de uma resposta de exemplo sobre a escala na equação (1).](../../site/public/media/reader/window-chat-en-US.jpg)](../../site/public/media/reader/window-chat-en-US.jpg)
 
@@ -107,7 +107,7 @@ Figura 2 junto de uma resposta de exemplo sobre a escala na equação (1).
 
 ### Criar um diagrama de arquitetura para uma apresentação
 
-No teste em Zotero, **gpt-6.1-sol** gerou uma imagem através de **ChatGPT OAuth (Codex)**. Escolha um modelo com geração de imagens e anexe o PDF de *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* com o clipe. Experimente este pedido:
+No teste em Zotero, **gpt-6.1-sol** gerou uma imagem através de **ChatGPT OAuth (Codex)**. Escolha um modelo com geração de imagens e anexe o PDF de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ com o clipe. Experimente este pedido:
 
 > A partir da secção 3, desenha o Transformer num diapositivo científico 16:9, com fundo marfim e rótulos grandes em inglês. Representa o codificador e o descodificador em pilhas azul-cobalto e vermelhão, ambas com ×6. Mostra as representações de entrada, a codificação posicional e as setas da atenção cruzada: K e V do codificador e Q do descodificador. Termina com a distribuição de probabilidades do próximo token e devolve a imagem.
 

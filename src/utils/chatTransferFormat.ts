@@ -1,3 +1,8 @@
+import {
+  getDisplayDomain,
+  isSafePublicHttpUrl,
+} from "../modules/webAccess/urlSafety";
+import type { WebSourceRef } from "../modules/webAccess/types";
 import type { DocumentLocator } from "../modules/contextPanel/document/types";
 /** Portable archive metadata. No local IDs, paths, caches or credentials. */
 export type TransferSource = {
@@ -11,6 +16,7 @@ export type TransferCitation = {
   id: string;
   text: string;
   source: TransferSource;
+  url?: string;
   documentHash?: string;
   locator?: DocumentLocator;
 };
@@ -26,6 +32,7 @@ export type TransferMessage = {
   model: string | null;
   selectedTexts: string[];
   citations: TransferCitation[];
+  webSources?: WebSourceRef[];
   missingAttachments: string[];
   resources?: TransferResource[];
 };
@@ -150,6 +157,41 @@ function source(value: unknown): TransferSource {
   };
 }
 
+function publicWebUrl(value: unknown): string {
+  const url = str(value, 16384);
+  if (!isSafePublicHttpUrl(url)) throw new Error("Invalid web citation URL");
+  return url;
+}
+
+function portableWebSource(value: unknown): WebSourceRef {
+  const r = record(value);
+  const url = publicWebUrl(r.url);
+  return {
+    url,
+    domain: getDisplayDomain(url),
+    title: str(r.title, 4000),
+    ...(r.id ? { id: str(r.id, 100) } : {}),
+    ...(r.source ? { source: str(r.source, 1000) } : {}),
+    ...(r.snippet ? { snippet: str(r.snippet, 12000) } : {}),
+    ...(r.authors ? { authors: str(r.authors, 4000) } : {}),
+    ...(r.year ? { year: str(r.year, 32) } : {}),
+    ...(r.venue ? { venue: str(r.venue, 4000) } : {}),
+    ...(r.doi ? { doi: str(r.doi, 2048) } : {}),
+    ...(typeof r.citationCount === "number" &&
+    Number.isSafeInteger(r.citationCount)
+      ? { citationCount: r.citationCount }
+      : {}),
+    ...(r.kind === "web" ||
+    r.kind === "native" ||
+    r.kind === "academic" ||
+    r.kind === "encyclopedia" ||
+    r.kind === "code" ||
+    r.kind === "url"
+      ? { kind: r.kind }
+      : {}),
+  };
+}
+
 /** Also strips unknown fields instead of allowing arbitrary metadata into storage. */
 export function parseChatArchive(input: string): ChatArchive {
   if (new TextEncoder().encode(input).length > MAX_ARCHIVE_BYTES)
@@ -192,13 +234,27 @@ export function parseChatArchive(input: string): ChatArchive {
           const cid = str(c.id, 100);
           if (!/^[A-Za-z0-9_-]+$/.test(cid))
             throw new Error("Invalid citation ID");
+          const localSource = source(c.source);
+          if (
+            c.url !== undefined &&
+            (localSource.library ||
+              localSource.key ||
+              c.documentHash ||
+              c.locator)
+          ) {
+            throw new Error("Web citation cannot reference a local document");
+          }
           return {
             id: cid,
             text: str(c.text),
-            source: source(c.source),
+            source: localSource,
+            ...(c.url !== undefined ? { url: publicWebUrl(c.url) } : {}),
             ...citationPosition(c),
           };
         }),
+        ...(m.webSources !== undefined
+          ? { webSources: list(m.webSources, 1000).map(portableWebSource) }
+          : {}),
         missingAttachments: list(m.missingAttachments, 1000).map((v) =>
           str(v, 1000),
         ),
@@ -335,7 +391,12 @@ export function messageContent(m: TransferMessage): string {
       m.timestamp,
       m.model,
       m.selectedTexts,
-      m.citations.map(({ id, text, source }) => ({ id, text, source })),
+      m.citations.map(({ id, text, source, url }) => ({
+        id,
+        text,
+        source,
+        url,
+      })),
       m.missingAttachments,
     ]),
   );

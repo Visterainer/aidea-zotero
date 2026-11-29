@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · **Français** · [Deutsch](./de.md) · [Español](./es.md) · [Русский](./ru.md) · [Português](./pt.md) · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-Pour AIdea 4.0.2 et Zotero 7 à 10. Connectez un modèle, vérifiez sa réponse sur la section 3.2.1 de *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)*, puis produisez un PDF bilingue anglais–chinois simplifié. Les adresses de connexion données en exemple sont fictives.
+Pour AIdea 4.1.0 et Zotero 7 à 10. Connectez un modèle, vérifiez sa réponse sur la section 3.2.1 de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_, puis produisez un PDF bilingue anglais–chinois simplifié. Les adresses de connexion données en exemple sont fictives.
 
 ## Sommaire
 
@@ -81,11 +81,11 @@ Changer de modèle conserve les réponses précédentes. Pour poser la même que
 
 <img src="../../addon/content/icons/action-reasoning-bulb.svg" width="18" height="18" alt=""> Survolez l’ampoule pour lire l’effort de raisonnement actuel. Cliquez dessus, choisissez un niveau proposé par le modèle, puis envoyez votre question. Si une flèche apparaît, le niveau à droite est celui appliqué. Une ampoule grise indique que le modèle ne propose aucun niveau réglable ou que ses capacités restent inconnues. Dans ce dernier cas, actualisez la liste des modèles.
 
-| Réglage | Où et comment l’utiliser |
-| --- | --- |
-| Effort de raisonnement | Cliquez sur l’ampoule à côté du modèle. Gardez d’abord le réglage par défaut. Pour examiner une démonstration, essayez un niveau pris en charge. La discussion, la traduction de sélection et la traduction intégrale conservent des préférences distinctes. |
-| Fenêtre de contexte | Dans les options avancées du modèle, laissez la limite en tokens vide pour le calcul automatique. Si le modèle ne reçoit fréquemment que des extraits, vérifiez la fenêtre réelle du fournisseur avant de saisir une limite. AIdea réserve de la place pour la réponse. |
-| Consigne système | Dans les réglages avancés, indiquez par exemple « Donne la conclusion, puis le passage qui la justifie ». La nouvelle consigne remplace celle de la discussion dès la prochaine question. Effacez-la pour rétablir la valeur par défaut. La traduction de sélection a sa propre consigne. |
+| Réglage                | Où et comment l’utiliser                                                                                                                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Effort de raisonnement | Cliquez sur l’ampoule à côté du modèle. Gardez d’abord le réglage par défaut. Pour examiner une démonstration, essayez un niveau pris en charge. La discussion, la traduction de sélection et la traduction intégrale conservent des préférences distinctes.                              |
+| Fenêtre de contexte    | Dans les options avancées du modèle, laissez la limite en tokens vide pour le calcul automatique. Si le modèle ne reçoit fréquemment que des extraits, vérifiez la fenêtre réelle du fournisseur avant de saisir une limite. AIdea réserve de la place pour la réponse.                   |
+| Consigne système       | Dans les réglages avancés, indiquez par exemple « Donne la conclusion, puis le passage qui la justifie ». La nouvelle consigne remplace celle de la discussion dès la prochaine question. Effacez-la pour rétablir la valeur par défaut. La traduction de sélection a sa propre consigne. |
 
 [![① L’ampoule ouvre le menu de raisonnement. ② La coche indique le niveau actif. Le modèle illustré propose six niveaux. Les choix disponibles dépendent du modèle.](../../site/public/media/reader/window-effort-en-US.jpg)](../../site/public/media/reader/window-effort-en-US.jpg)
 
@@ -93,12 +93,12 @@ Changer de modèle conserve les réponses précédentes. Pour poser la même que
 
 Dans le lecteur PDF ou EPUB, vérifiez le titre de l’article affiché près de la zone de saisie. Vous pouvez aussi ouvrir une discussion indépendante depuis la bibliothèque.
 
-| Source | Comment la joindre |
-| --- | --- |
-| <img src="../../addon/content/icons/action-add-text.svg" width="18" height="18" alt=""> Passage | Sélectionnez le texte dans le lecteur, puis ajoutez-le depuis la fenêtre contextuelle ou la barre de saisie. Vérifiez que l’extrait apparaît avant l’envoi. Si le bouton manque dans la fenêtre, activez-le dans les réglages avancés. |
-| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Second article | Saisissez `@` suivi d’un mot du titre ou ouvrez le sélecteur de références avec le trombone. Utilisez les flèches puis Entrée ou Tab. Vérifiez le titre et la version de chaque article. |
-| <img src="../../addon/content/icons/action-screenshot.svg" width="18" height="18" alt=""> Figure ou équation | Cliquez sur les ciseaux dans le PDF et encadrez la figure avec sa légende. Échap annule la capture. Vous pouvez aussi coller ou déposer une image. Vérifiez les indices dans l’aperçu et choisissez un modèle acceptant les images. |
-| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Fichier local | Utilisez le trombone ou déposez un PDF, une image, un fichier texte, Markdown ou de code. La limite par PDF téléversé est de 50 Mio. Si l’extraction échoue, joignez le passage ou une capture lisible. |
+| Source                                                                                                       | Comment la joindre                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="../../addon/content/icons/action-add-text.svg" width="18" height="18" alt=""> Passage              | Sélectionnez le texte dans le lecteur, puis ajoutez-le depuis la fenêtre contextuelle ou la barre de saisie. Vérifiez que l’extrait apparaît avant l’envoi. Si le bouton manque dans la fenêtre, activez-le dans les réglages avancés. |
+| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Second article          | Saisissez `@` suivi d’un mot du titre ou ouvrez le sélecteur de références avec le trombone. Utilisez les flèches puis Entrée ou Tab. Vérifiez le titre et la version de chaque article.                                               |
+| <img src="../../addon/content/icons/action-screenshot.svg" width="18" height="18" alt=""> Figure ou équation | Cliquez sur les ciseaux dans le PDF et encadrez la figure avec sa légende. Échap annule la capture. Vous pouvez aussi coller ou déposer une image. Vérifiez les indices dans l’aperçu et choisissez un modèle acceptant les images.    |
+| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Fichier local           | Utilisez le trombone ou déposez un PDF, une image, un fichier texte, Markdown ou de code. La limite par PDF téléversé est de 50 Mio. Si l’extraction échoue, joignez le passage ou une capture lisible.                                |
 
 Les articles de référence et les fichiers restent disponibles entre deux questions. Retirez-les avec **×** après la comparaison. Les captures et sélections en attente sont retirées du champ après l’envoi. Ajoutez-les de nouveau pour désigner explicitement le même passage.
 
@@ -118,7 +118,7 @@ Les raccourcis de traduction, de résumé, de points clés, de méthode et de li
 
 ### Tester la connexion sur un passage
 
-1. Dans *Attention Is All You Need*, ajoutez le paragraphe sous l’équation (1), au § 3.2.1. Joignez la figure 2 si vous souhaitez aussi interroger le schéma.
+1. Dans _Attention Is All You Need_, ajoutez le paragraphe sous l’équation (1), au § 3.2.1. Joignez la figure 2 si vous souhaitez aussi interroger le schéma.
 2. Demandez « Pourquoi diviser le produit scalaire par √dₖ ? Indique l’hypothèse sur la variance et le passage qui la justifie. » Près de la réponse, vérifiez si le modèle a reçu le texte intégral, des extraits, le résumé seul ou aucun corps de texte. Au besoin, joignez le passage manquant.
 3. Ouvrez une référence pour vérifier la page PDF ou la section EPUB. Un numéro de page écrit en texte libre demande une vérification manuelle. Si le lien ne retrouve plus la source, vérifiez la notice Zotero et le fichier original sur cet appareil.
 4. Dans la même discussion, demandez quelle étape du raisonnement change si les composantes des requêtes et des clés n’ont plus une variance unitaire.
@@ -129,7 +129,7 @@ Les raccourcis de traduction, de résumé, de points clés, de méthode et de li
 
 Lors du test dans Zotero, AIdea a généré et exporté un schéma du Transformer avec **gpt-6.1-sol** via **ChatGPT OAuth (Codex)**. Ce modèle de discussion fait appel à un outil de génération d’images. Pour les autres connexions, sa disponibilité dépend du service et du modèle.
 
-1. Dans la discussion, utilisez le trombone pour joindre le PDF de *Attention Is All You Need*. Vérifiez le nom du fichier et le modèle sélectionné.
+1. Dans la discussion, utilisez le trombone pour joindre le PDF de _Attention Is All You Need_. Vérifiez le nom du fichier et le modèle sélectionné.
 2. Envoyez cette demande.
 
    > À partir de la section 3 du PDF joint, utilise la génération d’images pour dessiner le Transformer sur une diapositive 16:9 destinée à une conférence. Sur un fond ivoire, place de grands libellés en anglais et deux empilements isométriques, bleu cobalt pour l’encodeur et vermillon pour le décodeur, chacun marqué ×6. Pars des séquences source et cible décalée, avec leurs plongements et le codage positionnel. Mets en évidence la flèche qui transmet K et V de l’encodeur à l’attention croisée, Q provenant du décodeur. Termine par un petit diagramme en barres des probabilités du prochain token. Prévois des marges généreuses et des caractères lisibles au fond de la salle. Renvoie l’image.
@@ -209,7 +209,7 @@ Dans les paramètres de traduction de sélection, ① activez la traduction, ②
 
 Vous pouvez aussi régler le niveau de raisonnement si le modèle le permet et afficher les boutons **Copier** et **Ajouter à la note**.
 
-L’exemple suit *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* de Vaswani et ses collègues. Sélectionnez **Scaled Dot-Product Attention** dans la figure 2 pour lire sa traduction en chinois simplifié, « 缩放点积注意力 ». Les captures de discussion et de sélection utilisent des réponses de démonstration locales.
+L’exemple suit _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ de Vaswani et ses collègues. Sélectionnez **Scaled Dot-Product Attention** dans la figure 2 pour lire sa traduction en chinois simplifié, « 缩放点积注意力 ». Les captures de discussion et de sélection utilisent des réponses de démonstration locales.
 
 ① Cochez l’écriture de la traduction dans l’annotation. Une fois le texte traduit, choisissez ② une couleur de surlignage. Rouvrez le surlignage pour lire la traduction en commentaire. Pour un simple extrait, choisissez ③ **Ajouter à la note**. La case est initialement décochée, puis conserve votre choix.
 
@@ -231,10 +231,10 @@ Vérifiez dans **Outils → Extensions** qu’AIdea est activé. Quittez complè
 
 ### Quels journaux copier
 
-| Opération en échec | Données à copier | Précisions à joindre |
-| --- | --- | --- |
+| Opération en échec                                                             | Données à copier                                                                                                                                                                               | Précisions à joindre                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Installation ou réparation de l’environnement de traduction, génération du PDF | Dans la console de l’onglet de traduction, copiez toute la sortie, du clic initial à la première erreur et à l’état final. Si un chemin de journal apparaît, relevez le passage correspondant. | Système et architecture, versions de Zotero et d’AIdea, étape, modèle et mode d’authentification. Pour un PDF, précisez fichier unique ou lot, texte ou scan, format de sortie et éventuel lien avec un fichier particulier. |
-| Installation de l’environnement OAuth, connexion ou actualisation des modèles | Dans la console des paramètres, copiez séparément la progression et le journal détaillé avec leurs boutons de copie. | Système, architecture et versions, fournisseur, bouton utilisé, résultat de l’autorisation dans le navigateur, état dans Zotero, code d’erreur et résultat après vérification du proxy et redémarrage. |
+| Installation de l’environnement OAuth, connexion ou actualisation des modèles  | Dans la console des paramètres, copiez séparément la progression et le journal détaillé avec leurs boutons de copie.                                                                           | Système, architecture et versions, fournisseur, bouton utilisé, résultat de l’autorisation dans le navigateur, état dans Zotero, code d’erreur et résultat après vérification du proxy et redémarrage.                       |
 
 [![① Ouvrez la console des réglages. Utilisez ② et ③ pour copier les journaux du haut et du bas. Masquez les chemins personnels avant de les partager.](../../site/public/media/reader/window-logs-en-US.jpg)](../../site/public/media/reader/window-logs-en-US.jpg)
 

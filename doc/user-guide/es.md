@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · [Deutsch](./de.md) · **Español** · [Русский](./ru.md) · [Português](./pt.md) · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-Para AIdea 4.0.2 en Zotero 7–10. Conecta un modelo, prueba una pregunta sobre el apartado 3.2.1 de *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* y genera un PDF bilingüe en inglés y chino. Las direcciones de ejemplo son ilustrativas.
+Para AIdea 4.1.0 en Zotero 7–10. Conecta un modelo, prueba una pregunta sobre el apartado 3.2.1 de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ y genera un PDF bilingüe en inglés y chino. Las direcciones de ejemplo son ilustrativas.
 
 ## Índice
 
@@ -99,7 +99,7 @@ En el lector aparece el título del PDF o EPUB junto al cuadro de texto. En la b
 
 ### Probar la conexión con un pasaje
 
-Abre *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* en el apartado 3.2.1 y añade la ecuación (1). Pregunta «¿Por qué se divide el producto escalar de la figura 2 por √dₖ? ¿Qué varianza se supone?». Abre la cita y contrástala con el PDF o el pasaje del EPUB. Si el modelo solo recibe un extracto o el resumen, añade el párrafo que falta. Pregunta después qué cambia si la varianza no es unitaria.
+Abre _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ en el apartado 3.2.1 y añade la ecuación (1). Pregunta «¿Por qué se divide el producto escalar de la figura 2 por √dₖ? ¿Qué varianza se supone?». Abre la cita y contrástala con el PDF o el pasaje del EPUB. Si el modelo solo recibe un extracto o el resumen, añade el párrafo que falta. Pregunta después qué cambia si la varianza no es unitaria.
 
 [![La figura 2 junto a una respuesta de ejemplo sobre la escala de la ecuación (1).](../../site/public/media/reader/window-chat-en-US.jpg)](../../site/public/media/reader/window-chat-en-US.jpg)
 
@@ -107,7 +107,7 @@ La figura 2 junto a una respuesta de ejemplo sobre la escala de la ecuación (1)
 
 ### Crear un diagrama de arquitectura para una presentación
 
-En la prueba en Zotero, **gpt-6.1-sol** generó una imagen mediante **ChatGPT OAuth (Codex)**. Elige un modelo con generación de imágenes y adjunta el PDF de *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* con el clip. Prueba esta instrucción:
+En la prueba en Zotero, **gpt-6.1-sol** generó una imagen mediante **ChatGPT OAuth (Codex)**. Elige un modelo con generación de imágenes y adjunta el PDF de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ con el clip. Prueba esta instrucción:
 
 > A partir del apartado 3, dibuja el Transformer para una charla científica en formato 16:9. Usa fondo marfil y rótulos grandes en inglés. Dibuja el codificador y el decodificador como pilas en azul cobalto y bermellón, ambas con ×6. Muestra las representaciones de entrada, la codificación posicional y las flechas de atención cruzada: K y V del codificador y Q del decodificador. Termina con la distribución de probabilidades del próximo token. Devuelve la imagen.
 

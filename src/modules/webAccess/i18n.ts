@@ -662,14 +662,11 @@ export const WEB_ACCESS_SETTINGS_I18N: Record<
   },
   "hi-IN": {
     sectionTitle: "वेब एक्सेस और लिंक कार्ड",
-    sectionHint:
-      "OAuth और API Key दोनों मोड में बिना किसी सेटअप के तुरंत काम करता है।",
+    sectionHint: "OAuth और API Key दोनों मोड में बिना किसी सेटअप के तुरंत काम करता है।",
     linkCardsLabel: "लिंक पूर्वावलोकन कार्ड दिखाएँ",
-    linkCardsHint:
-      "पेस्ट किए गए URL और वेब स्रोतों को कॉम्पैक्ट कार्ड के रूप में दिखाएँ।",
+    linkCardsHint: "पेस्ट किए गए URL और वेब स्रोतों को कॉम्पैक्ट कार्ड के रूप में दिखाएँ।",
     readPastedUrlsLabel: "वेब एक्सेस चालू होने पर पेस्ट किए URL पढ़ें",
-    readPastedUrlsHint:
-      "वेब एक्सेस बंद रहने पर केवल कार्ड शीर्षक लोड किया जाता है।",
+    readPastedUrlsHint: "वेब एक्सेस बंद रहने पर केवल कार्ड शीर्षक लोड किया जाता है।",
     jinaFallbackLabel: "JS पेजों के लिए r.jina.ai फ़ॉलबैक अनुमति दें",
     jinaFallbackHint:
       "वैकल्पिक: स्थानीय HTML खाली होने पर r.jina.ai से टेक्स्ट लाएँ (20 req/min)।",

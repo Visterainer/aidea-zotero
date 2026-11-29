@@ -255,6 +255,57 @@ describe("webAccess module", function () {
       assert.equal(pdfRes.text, "");
     });
 
+    it("validates destinations before following each public page redirect and limits loops", async function () {
+      const visited: string[] = [];
+      const fetchImpl: WebFetchLike = async (input, init) => {
+        visited.push(String(input));
+        assert.equal(init?.redirect, "manual");
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: visited.length === 1 ? "/next" : "http://localhost/",
+          },
+        });
+      };
+      const result = await fetchBoundedDocument("https://example.com/start", {
+        fetchImpl,
+      });
+      assert.isFalse(result.ok);
+      assert.deepEqual(visited, [
+        "https://example.com/start",
+        "https://example.com/next",
+      ]);
+      let requests = 0;
+      const loop = await fetchBoundedDocument("https://example.com/start", {
+        fetchImpl: async () => {
+          requests++;
+          return new Response(null, {
+            status: 301,
+            headers: { location: "/start" },
+          });
+        },
+      });
+      assert.isFalse(loop.ok);
+      assert.equal(requests, 6);
+    });
+
+    it("never forwards a configured search endpoint's redirects", async function () {
+      let requests = 0;
+      const result = await fetchBoundedDocument("http://localhost/search", {
+        allowPrivateHost: true,
+        fetchImpl: async (_input, init) => {
+          assert.equal(init?.redirect, "error");
+          requests++;
+          return new Response(null, {
+            status: 307,
+            headers: { location: "https://example.com/" },
+          });
+        },
+      });
+      assert.isFalse(result.ok);
+      assert.equal(requests, 1);
+    });
+
     it("uses optional r.jina.ai fallback only when enabled on empty SPA pages", async function () {
       const calls: string[] = [];
       const mockFetch: WebFetchLike = async (input) => {
@@ -590,6 +641,21 @@ describe("webAccess module", function () {
       assert.isTrue(card.degraded);
     });
 
+    it("keeps case-sensitive resources distinct in caches and native citations", async function () {
+      const urls = [
+        "https://example.com/Case?id=A",
+        "https://example.com/case?id=a",
+      ];
+      const fetchImpl: WebFetchLike = async (url) =>
+        makeResponse("<title>" + new URL(String(url)).pathname + "</title>");
+      for (const url of urls)
+        assert.equal((await resolveLinkCard(url, { fetchImpl })).url, url);
+      assert.deepEqual(
+        buildNativeWebSources(urls.map((url) => ({ url }))).map((s) => s.url),
+        urls,
+      );
+    });
+
     it("reuses persisted linkCards and webSources with zero network fetches", async function () {
       let fetchCount = 0;
       const countingFetch: WebFetchLike = async () => {
@@ -653,6 +719,23 @@ describe("webAccess module", function () {
       assert.include(
         noteHtml,
         'href="https://en.wikipedia.org/wiki/Attention_(machine_learning)"',
+      );
+    });
+
+    it("renders and exports citation destinations with parentheses", async function () {
+      const url = "https://en.wikipedia.org/wiki/Attention_(machine_learning)";
+      const refs: EvidenceRef[] = [
+        { id: "w1", itemId: 0, kind: "web", title: "Attention", text: "", url },
+      ];
+      const encoded =
+        "https://en.wikipedia.org/wiki/Attention_%28machine_learning%29";
+      assert.include(
+        renderMarkdown(citationMarkdown("[[cite:w1]]", refs)),
+        'href="' + encoded + '"',
+      );
+      assert.include(
+        await exportCitationMarkdown("[[cite:w1]]", refs),
+        encoded,
       );
     });
 

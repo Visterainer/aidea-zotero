@@ -85,12 +85,16 @@ export function setWebAccessMode(mode: WebAccessMode): WebAccessMode {
 }
 
 export function getWebAccessSettings(): WebAccessSettings {
+  const provider = normalizeWebSearchProvider(
+    readStringPref("searchProvider", "auto"),
+  );
   return {
     mode: getWebAccessMode(),
-    provider: normalizeWebSearchProvider(
-      readStringPref("searchProvider", "auto"),
-    ),
-    apiKey: readStringPref("searchApiKey", ""),
+    provider,
+    apiKey:
+      provider === "auto" || provider === "searxng"
+        ? ""
+        : readStringPref("searchApiKey." + provider),
     searxngUrl: readStringPref("searxngUrl", ""),
     linkCardsEnabled: readBoolPref("linkCardsEnabled", true),
     readPastedUrls: readBoolPref("readPastedUrls", true),
@@ -102,8 +106,12 @@ export function setWebSearchProvider(provider: WebSearchProviderId): void {
   writePrefRaw("searchProvider", normalizeWebSearchProvider(provider));
 }
 
-export function setWebSearchApiKey(apiKey: string): void {
-  writePrefRaw("searchApiKey", String(apiKey || "").trim());
+export function setWebSearchApiKey(
+  provider: WebSearchProviderId,
+  apiKey: string,
+): void {
+  if (provider === "auto" || provider === "searxng") return;
+  writePrefRaw("searchApiKey." + provider, apiKey.trim());
 }
 
 export function setWebSearxngUrl(url: string): void {

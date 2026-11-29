@@ -1,3 +1,4 @@
+import { fetchPublicPageHop } from "./publicPageTransport";
 import type { WebFetchLike } from "./types";
 import {
   detectLinkBrand,
@@ -201,11 +202,18 @@ export async function fetchBoundedDocument(
     signal?: AbortSignal;
     accept?: string;
     headers?: Record<string, string>;
+    /** Set only for the configured SearXNG endpoint; redirects are disabled. */
     allowPrivateHost?: boolean;
+    /** Only for fixed provider API endpoints constructed by the plugin. */
+    providerEndpoint?: boolean;
     fetchImpl?: WebFetchLike;
   } = {},
 ): Promise<BoundedFetchResult> {
-  if (!options.allowPrivateHost && !isSafePublicHttpUrl(url)) {
+  const publicPage = !options.providerEndpoint && !options.allowPrivateHost;
+  if (
+    (!options.allowPrivateHost && !isSafePublicHttpUrl(url)) ||
+    !/^https?:\/\//i.test(url)
+  ) {
     return {
       ok: false,
       status: 0,
@@ -232,22 +240,49 @@ export async function fetchBoundedDocument(
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const fetchFn = getWebFetch(options.fetchImpl);
-    const res = await fetchFn(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        Accept:
-          options.accept ||
-          "text/html,application/xhtml+xml,application/json,application/xml;q=0.9,*/*;q=0.8",
-        "User-Agent":
-          "AIdea-Zotero/4.0 (+https://github.com/Visterainer/aidea-zotero)",
-        ...(options.headers || {}),
-      },
-    });
-    const finalUrl = res.url || url;
-    if (!options.allowPrivateHost && !isSafePublicHttpUrl(finalUrl)) {
+    let current = new URL(url);
+    if (current.username || current.password)
+      throw new Error("Blocked URL credentials");
+    const accept =
+      options.accept ||
+      "text/html,application/xhtml+xml,application/json,application/xml;q=0.9,*/*;q=0.8";
+    let res: Response;
+    for (let hop = 0; ; hop++) {
+      if (controller.signal.aborted) throw new Error("Aborted");
+      if (!options.allowPrivateHost && !isSafePublicHttpUrl(current.href))
+        throw new Error("Blocked unsafe or private URL");
+      res =
+        publicPage && !options.fetchImpl
+          ? await fetchPublicPageHop(
+              current,
+              controller.signal,
+              maxBytes,
+              accept,
+            )
+          : await getWebFetch(options.fetchImpl)(current.href, {
+              method: "GET",
+              redirect: publicPage ? "manual" : "error",
+              credentials: "omit",
+              signal: controller.signal,
+              headers: {
+                Accept: accept,
+                "User-Agent":
+                  "AIdea-Zotero/4.0 (+https://github.com/Visterainer/aidea-zotero)",
+                ...options.headers,
+              },
+            });
+      if (![301, 302, 303, 307, 308].includes(res.status)) break;
+      await res.body?.cancel?.().catch(() => undefined);
+      const location = res.headers.get("location");
+      if (!publicPage || !location || hop >= 5)
+        throw new Error("Page redirect refused");
+      current = new URL(location, current.href);
+    }
+    const finalUrl = res.url || current.href;
+    if (
+      (!options.allowPrivateHost && !isSafePublicHttpUrl(finalUrl)) ||
+      (options.allowPrivateHost && new URL(finalUrl).origin !== current.origin)
+    ) {
       await res.body?.cancel?.().catch(() => undefined);
       return {
         ok: false,
@@ -621,6 +656,7 @@ export async function fetchStructuredSiteMetadata(
     const res = await fetchBoundedDocument(
       `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`,
       {
+        providerEndpoint: true,
         maxBytes: 128 * 1024,
         timeoutMs,
         signal: options.signal,
@@ -653,6 +689,7 @@ export async function fetchStructuredSiteMetadata(
     const res = await fetchBoundedDocument(
       `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
       {
+        providerEndpoint: true,
         maxBytes: 128 * 1024,
         timeoutMs,
         signal: options.signal,
@@ -735,6 +772,7 @@ export async function fetchStructuredSiteMetadata(
     const res = await fetchBoundedDocument(
       `https://api.github.com/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}`,
       {
+        providerEndpoint: true,
         maxBytes: 128 * 1024,
         timeoutMs,
         signal: options.signal,
@@ -785,6 +823,7 @@ export async function fetchStructuredSiteMetadata(
     const res = await fetchBoundedDocument(
       `https://${encodeURIComponent(wiki.lang)}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wiki.title.replace(/ /g, "_"))}`,
       {
+        providerEndpoint: true,
         maxBytes: 128 * 1024,
         timeoutMs,
         signal: options.signal,
@@ -924,10 +963,12 @@ export async function readWebPage(
   // 3. Optional Jina Reader fallback (only when explicitly enabled & not cooled down)
   if (
     options.jinaFallback &&
+    fetched.ok &&
     brand.brand !== "feishu" &&
     Date.now() >= jinaCooldownUntil
   ) {
     const jinaRes = await fetchBoundedDocument(`https://r.jina.ai/${url}`, {
+      providerEndpoint: true,
       maxBytes: 256 * 1024,
       timeoutMs: options.timeoutMs ?? DEFAULT_PAGE_TIMEOUT_MS,
       signal: options.signal,

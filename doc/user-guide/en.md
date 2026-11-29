@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · **English** · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · [Deutsch](./de.md) · [Español](./es.md) · [Русский](./ru.md) · [Português](./pt.md) · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-For AIdea 4.0.2 on Zotero 7–10. Connect a model, test it on §3.2.1 of *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)*, then produce an English–Simplified Chinese PDF. The connection examples use placeholder addresses.
+For AIdea 4.1.0 on Zotero 7–10. Connect a model, test it on §3.2.1 of _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_, then produce an English–Simplified Chinese PDF. The connection examples use placeholder addresses.
 
 ## Contents
 
@@ -82,11 +82,11 @@ Switching models keeps earlier replies. To try the same question with another mo
 
 <img src="../../addon/content/icons/action-reasoning-bulb.svg" width="18" height="18" alt=""> Hover over the lightbulb beside the model to see its reasoning effort. Click to choose a supported level before sending. If the tooltip shows an arrow, the level on the right is the one used. A gray bulb means no selectable levels are available or support information is missing. Refresh the model list in the latter case.
 
-| Control | Location | When to change it |
-| --- | --- | --- |
-| Reasoning effort | Lightbulb beside the chat model | Start with the default. For a derivation, try a supported effort level. Switching models applies a level supported by the new model and keeps your saved preference. Chat, selection translation, and PDF translation save independent choices. |
-| Context window in tokens | **Advanced settings** for the API model or for a model in the available list | Leave blank for automatic budgeting. If long papers repeatedly show partial coverage, check the provider’s actual context window before setting an override. AIdea reserves room for output. Raising the limit cannot recover text that failed to extract. |
-| System prompt | **Settings → Advanced** | For example, “Give the conclusion first, then cite the equation or passage that supports it. Identify assumptions the authors do not state.” Changes replace the default chat prompt from the next request. Clear the field to restore the default. Selection translation uses its own instructions. |
+| Control                  | Location                                                                     | When to change it                                                                                                                                                                                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reasoning effort         | Lightbulb beside the chat model                                              | Start with the default. For a derivation, try a supported effort level. Switching models applies a level supported by the new model and keeps your saved preference. Chat, selection translation, and PDF translation save independent choices.                                                      |
+| Context window in tokens | **Advanced settings** for the API model or for a model in the available list | Leave blank for automatic budgeting. If long papers repeatedly show partial coverage, check the provider’s actual context window before setting an override. AIdea reserves room for output. Raising the limit cannot recover text that failed to extract.                                           |
+| System prompt            | **Settings → Advanced**                                                      | For example, “Give the conclusion first, then cite the equation or passage that supports it. Identify assumptions the authors do not state.” Changes replace the default chat prompt from the next request. Clear the field to restore the default. Selection translation uses its own instructions. |
 
 [![① The lightbulb opens the reasoning menu. ② The check mark shows the current choice. This model offers six levels. Your options depend on the model.](../../site/public/media/reader/window-effort-en-US.jpg)](../../site/public/media/reader/window-effort-en-US.jpg)
 
@@ -94,12 +94,12 @@ Switching models keeps earlier replies. To try the same question with another mo
 
 In the PDF or EPUB reader, check the current paper’s title near the composer. You can also start a standalone chat in the library. Check the titles again after changing papers or adding a comparison.
 
-| Material | Action | Check before sending |
-| --- | --- | --- |
-| <img src="../../addon/content/icons/action-add-text.svg" width="18" height="18" alt=""> A passage | Select it in the reader and click **Add Text** in the popup or composer toolbar. | Look for the excerpt above the input. If the popup button is missing, enable **Add Text** for the reader selection popup in **Settings → Advanced**. |
-| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Another paper | Type `@` and part of its title, or choose the reference-paper picker from the paperclip menu. Use the arrow keys and press **Enter** or **Tab** to add it. | Check both titles and versions. Name the comparison in your question, for example, “Which assumptions does each paper make about computational complexity?” |
-| <img src="../../addon/content/icons/action-screenshot.svg" width="18" height="18" alt=""> A figure or equation | Click the scissors in the PDF reader, drag around the figure including its legend, and release. You can also paste or drop an image into the composer. | Choose a model that accepts images. Check that subscripts and arrows are legible in the preview. **Esc** cancels a capture. |
-| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> A local supplement | Choose **Upload files** from the paperclip menu or drop a file. Examples include PDF, image, Markdown, text, and code files. | Check the filename. Each uploaded PDF is limited to 50 MiB. If extraction is incomplete, add the relevant passage or a legible screenshot. |
+| Material                                                                                                       | Action                                                                                                                                                     | Check before sending                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="../../addon/content/icons/action-add-text.svg" width="18" height="18" alt=""> A passage              | Select it in the reader and click **Add Text** in the popup or composer toolbar.                                                                           | Look for the excerpt above the input. If the popup button is missing, enable **Add Text** for the reader selection popup in **Settings → Advanced**.        |
+| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> Another paper             | Type `@` and part of its title, or choose the reference-paper picker from the paperclip menu. Use the arrow keys and press **Enter** or **Tab** to add it. | Check both titles and versions. Name the comparison in your question, for example, “Which assumptions does each paper make about computational complexity?” |
+| <img src="../../addon/content/icons/action-screenshot.svg" width="18" height="18" alt=""> A figure or equation | Click the scissors in the PDF reader, drag around the figure including its legend, and release. You can also paste or drop an image into the composer.     | Choose a model that accepts images. Check that subscripts and arrows are legible in the preview. **Esc** cancels a capture.                                 |
+| <img src="../../addon/content/icons/action-slash.svg" width="18" height="18" alt=""> A local supplement        | Choose **Upload files** from the paperclip menu or drop a file. Examples include PDF, image, Markdown, text, and code files.                               | Check the filename. Each uploaded PDF is limited to 50 MiB. If extraction is incomplete, add the relevant passage or a legible screenshot.                  |
 
 Reference papers and uploaded files stay available across turns. Remove irrelevant items with **×** when you finish a comparison. The pending screenshots and text selections clear after sending. Reattach them when the next question needs to point explicitly to the same material.
 
@@ -119,7 +119,7 @@ Translate, Summarize, Key Points, Methodology, and Limitations are preset questi
 
 ### Test the connection with a passage
 
-1. Open §3.2.1 of *Attention Is All You Need*. Use **Add Text** on the paragraph explaining the scale factor below equation (1). Attach Figure 2 if the diagram matters.
+1. Open §3.2.1 of _Attention Is All You Need_. Use **Add Text** on the paragraph explaining the scale factor below equation (1). Attach Figure 2 if the diagram matters.
 2. Ask “Why divide the dot product by √dₖ? Explain using the variance assumption in this paragraph and identify the evidence.” Read the coverage next to the answer. Full text means the whole text was provided for that request. Excerpts means selected material was supplied. If only the abstract or no body text was supplied, add the relevant passage.
 3. Open a linked citation to check the PDF page or EPUB section. Verify page numbers written as plain text separately. If a source has no usable location, check that the matching item and unchanged original file are available locally.
 4. In the same chat, ask “If the components of the query and key no longer have unit variance, which assumption in your explanation changes?” Compare the answer with the passage.
@@ -130,7 +130,7 @@ Translate, Summarize, Key Points, Methodology, and Limitations are preset questi
 
 In a Zotero test, AIdea returned a Transformer diagram using **gpt-6.1-sol** via **ChatGPT OAuth (Codex)**. This chat model called an image-generation tool. Availability on other connections depends on the service and model.
 
-1. In Discussion, open the paperclip menu and upload the PDF of *Attention Is All You Need*. Check the filename and the selected model below the input.
+1. In Discussion, open the paperclip menu and upload the PDF of _Attention Is All You Need_. Check the filename and the selected model below the input.
 2. Send this prompt.
 
    > Use the image tool to turn Section 3 of the attached paper into a 16:9 Transformer diagram for projection at a research talk. Set large English labels on an ivory background. Draw the encoder and decoder as cobalt and vermilion isometric stacks, each marked ×6. Trace the source and shifted target sequences through embeddings and positional encoding. Highlight the encoder-to-cross-attention arrow carrying K and V, with Q supplied by the decoder. End with a small probability chart for the next token. Leave generous margins and make module names legible from the back of the room. Return the image.
@@ -210,7 +210,7 @@ Under **Settings → Selection Translation**, ① enable translation, ② select
 
 You can also set a supported reasoning level and choose whether the popup shows **Copy** and **Add to note**.
 
-The example uses *[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)* by Vaswani et al. Select **Scaled Dot-Product Attention** in Figure 2 to see the Simplified Chinese translation “缩放点积注意力”. The chat and selection screenshots use local demo responses.
+The example uses _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ by Vaswani et al. Select **Scaled Dot-Product Attention** in Figure 2 to see the Simplified Chinese translation “缩放点积注意力”. The chat and selection screenshots use local demo responses.
 
 ① Check **Write translation to annotation**. When the translation appears, pick ② a highlight color. Reopen the highlight to read the translation in its comment. To save only a note, choose ③ **Add to note**. The checkbox starts off and remembers your last choice.
 
@@ -232,10 +232,10 @@ Check that AIdea is enabled under **Tools → Plugins**. Quit Zotero completely 
 
 ### Which logs to copy
 
-| Operation that failed | Where to copy the evidence | Include with the logs |
-| --- | --- | --- |
-| Installing or repairing the PDF environment, or generating a PDF | **Translate → Console → Copy all**. Keep the output from the action through the first error and final status. If a full log path appears, extract the corresponding error section. | OS and architecture, Zotero and AIdea versions, failed stage, model and authentication method. For generation failures add single or batch, text or scanned PDF, output format, and whether it affects just one file. |
-| Installing the OAuth environment, logging in, or refreshing models | Open **Settings → Console** and copy both the progress output and the detailed log using their separate copy buttons. | OS and architecture, software versions, provider, button clicked, browser authorization result, status back in Zotero, error code, and results after checking the proxy and restarting. |
+| Operation that failed                                              | Where to copy the evidence                                                                                                                                                         | Include with the logs                                                                                                                                                                                                 |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installing or repairing the PDF environment, or generating a PDF   | **Translate → Console → Copy all**. Keep the output from the action through the first error and final status. If a full log path appears, extract the corresponding error section. | OS and architecture, Zotero and AIdea versions, failed stage, model and authentication method. For generation failures add single or batch, text or scanned PDF, output format, and whether it affects just one file. |
+| Installing the OAuth environment, logging in, or refreshing models | Open **Settings → Console** and copy both the progress output and the detailed log using their separate copy buttons.                                                              | OS and architecture, software versions, provider, button clicked, browser authorization result, status back in Zotero, error code, and results after checking the proxy and restarting.                               |
 
 [![① Expand the console in Settings. Use ② and ③ to copy the upper and lower logs. Redact personal paths before sharing.](../../site/public/media/reader/window-logs-en-US.jpg)](../../site/public/media/reader/window-logs-en-US.jpg)
 

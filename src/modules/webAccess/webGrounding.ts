@@ -15,6 +15,7 @@ import {
   getDisplayDomain,
   isSafePublicHttpUrl,
   normalizeHttpUrl,
+  webUrlKey,
 } from "./urlSafety";
 
 const MAX_READ_URLS_PER_TURN = 2;
@@ -101,7 +102,7 @@ export function buildNativeWebSources(
   for (const cite of citations) {
     const normalized = normalizeHttpUrl(cite.url);
     if (!normalized || !isSafePublicHttpUrl(normalized)) continue;
-    const key = normalized.replace(/\/+$/, "").toLowerCase();
+    const key = webUrlKey(normalized);
     if (seen.has(key)) continue;
     seen.add(key);
     const domain = getDisplayDomain(normalized);
@@ -161,6 +162,8 @@ export async function prepareWebGrounding(params: {
   inReader?: boolean;
   tokenBudget?: number;
   skipSearch?: boolean;
+  existingSources?: WebSourceRef[];
+  fitsContext?: (context: string) => boolean;
   signal?: AbortSignal;
   fetchImpl?: WebFetchLike;
 }): Promise<WebGroundingResult> {
@@ -251,10 +254,12 @@ export async function prepareWebGrounding(params: {
 
   if (searchOutcome) {
     const seenUrls = new Set(
-      collected.map((item) => item.url.replace(/\/+$/, "").toLowerCase()),
+      [...collected, ...(params.existingSources || [])].map((item) =>
+        webUrlKey(item.url),
+      ),
     );
     for (const item of searchOutcome.results) {
-      const key = item.url.replace(/\/+$/, "").toLowerCase();
+      const key = webUrlKey(item.url);
       if (seenUrls.has(key)) continue;
       seenUrls.add(key);
       collected.push(item);
@@ -281,6 +286,8 @@ export async function prepareWebGrounding(params: {
   const blocks: string[] = [];
   let remaining = tokenBudget - estimateTokens(WEB_GROUNDING_GUIDANCE) - 32;
 
+  const formatContext = (items: string[]) =>
+    [WEB_GROUNDING_GUIDANCE, "Online Sources:", ...items].join("\n\n");
   for (let i = 0; i < collected.length && remaining > 80; i++) {
     const item = collected[i];
     const perItemAllowance = Math.min(
@@ -296,19 +303,25 @@ export async function prepareWebGrounding(params: {
         ? sliceToTokens(item.snippet, Math.max(60, perItemAllowance - 40))
         : "",
     };
-    const { evidence, source } = webResultToEvidenceAndSource(trimmedItem, i);
+    const { evidence, source } = webResultToEvidenceAndSource(
+      trimmedItem,
+      (params.existingSources?.length || 0) + blocks.length,
+    );
     const block = formatResultBlock(evidence, trimmedItem);
     const cost = estimateTokens(block) + 4;
-    if (cost > remaining && blocks.length > 0) break;
+    if (
+      cost > remaining ||
+      (params.fitsContext &&
+        !params.fitsContext(formatContext([...blocks, block])))
+    )
+      continue;
     blocks.push(block);
     evidenceRefs.push(evidence);
     webSources.push(source);
     remaining -= cost;
   }
 
-  const contextText = blocks.length
-    ? `${WEB_GROUNDING_GUIDANCE}\n\nOnline Sources:\n\n${blocks.join("\n\n")}`
-    : "";
+  const contextText = blocks.length ? formatContext(blocks) : "";
 
   return {
     contextText,

@@ -134,9 +134,14 @@ export const localeDefinitions: LocaleDefinition[] = [
 ];
 
 export type Surface = "home" | "guide";
-export const entryPath = (surface: Surface) => surface === "home" ? "/" : "/guide/";
-export const languageOptions = (surface: Surface) => localeDefinitions
-  .map(({ code, label, href }) => ({ code, label, href: surface === "home" ? href : `/guide/${code}/` }));
+export const entryPath = (surface: Surface) =>
+  surface === "home" ? "/" : "/guide/";
+export const languageOptions = (surface: Surface) =>
+  localeDefinitions.map(({ code, label, href }) => ({
+    code,
+    label,
+    href: surface === "home" ? href : `/guide/${code}/`,
+  }));
 
 export const getLocaleDefinition = (code: Locale) => {
   const locale = localeDefinitions.find((item) => item.code === code);

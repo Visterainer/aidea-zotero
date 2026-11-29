@@ -122,7 +122,10 @@ declare namespace _ZoteroTypes {
       "oauthRiskAccepted": string;
       "webAccess.mode": string;
       "webAccess.searchProvider": string;
-      "webAccess.searchApiKey": string;
+      "webAccess.searchApiKey.serper": string;
+      "webAccess.searchApiKey.tavily": string;
+      "webAccess.searchApiKey.bocha": string;
+      "webAccess.searchApiKey.brave": string;
       "webAccess.searxngUrl": string;
       "webAccess.linkCardsEnabled": boolean;
       "webAccess.readPastedUrls": boolean;

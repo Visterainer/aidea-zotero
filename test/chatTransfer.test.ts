@@ -968,6 +968,68 @@ describe("chat archive migration and merging (real SQLite)", function () {
     );
   });
 
+  it("round-trips web evidence and native source cards through another SQLite library", async function () {
+    const from = make();
+    seed(from);
+    use(from);
+    await ensureChatTransferSchema(async () => {});
+    const url = "https://example.com/Case?video=A";
+    const link = {
+      id: "w1",
+      title: "Source",
+      url,
+      domain: "example.com",
+      kind: "native",
+    };
+    from.db.prepare("UPDATE " + M + " SET context_refs_json=? WHERE id=2").run(
+      JSON.stringify({
+        citations: [
+          {
+            id: "w1",
+            text: "proof",
+            title: "Source",
+            itemId: 0,
+            url,
+            kind: "web",
+          },
+        ],
+        webSources: [link],
+      }),
+    );
+    const archive = await exportChatArchive({ libraryID: 1 });
+    const recipient = make();
+    use(recipient);
+    await ensureChatTransferSchema(async () => {});
+    const input = JSON.stringify(archive);
+    await importChatArchive(input, 1, false);
+    assert.equal((await importChatArchive(input, 1, false)).messages, 0);
+    const stored = JSON.parse(
+      String(
+        recipient.db
+          .prepare(
+            "SELECT context_refs_json FROM " + M + " WHERE role='assistant'",
+          )
+          .get()!.context_refs_json,
+      ),
+    );
+    assert.include(stored.citations[0], {
+      kind: "web",
+      url,
+      itemId: 0,
+      domain: "example.com",
+    });
+    assert.deepEqual(stored.webSources, [link]);
+    assert.equal(
+      (await exportChatArchive({ libraryID: 1 })).conversations[0].messages[1]
+        .citations[0].url,
+      url,
+    );
+    assert.throws(
+      () => parseChatArchive(input.replaceAll(url, "file:///tmp/sample")),
+      "Invalid web citation URL",
+    );
+  });
+
   it("migrates verified PDF positions, enriches older imports and rechecks file identity on click", async function () {
     const f = make();
     seed(f);

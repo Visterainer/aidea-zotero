@@ -16,6 +16,7 @@ import {
   isLoginOrChallengePage,
   isSafePublicHttpUrl,
   normalizeHttpUrl,
+  webUrlKey,
 } from "./urlSafety";
 
 const ACADEMIC_TIMEOUT_MS = 6000;
@@ -141,6 +142,7 @@ export async function searchOpenAlex(
     query,
   )}&per-page=${Math.max(1, Math.min(limit, 8))}&mailto=aidea-zotero@users.noreply.github.com`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 256 * 1024,
     timeoutMs: ACADEMIC_TIMEOUT_MS,
     signal,
@@ -227,6 +229,7 @@ export async function searchArxiv(
     query,
   )}&start=0&max_results=${Math.max(1, Math.min(limit, 6))}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 256 * 1024,
     timeoutMs: ACADEMIC_TIMEOUT_MS,
     signal,
@@ -290,6 +293,7 @@ export async function searchCrossref(
     Math.min(limit, 5),
   )}&query=${encodeURIComponent(query)}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 256 * 1024,
     timeoutMs: ACADEMIC_TIMEOUT_MS,
     signal,
@@ -383,6 +387,7 @@ export async function searchWikipedia(
       query,
     )}`;
     const res = await fetchBoundedDocument(url, {
+      providerEndpoint: true,
       maxBytes: 128 * 1024,
       timeoutMs: ACADEMIC_TIMEOUT_MS,
       signal,
@@ -430,6 +435,7 @@ export async function searchGitHubRepos(
     query,
   )}&sort=stars&order=desc&per_page=${Math.max(1, Math.min(limit, 5))}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 192 * 1024,
     timeoutMs: ACADEMIC_TIMEOUT_MS,
     signal,
@@ -502,6 +508,7 @@ export async function searchDuckDuckGoLite(
   if (!query.trim() || isEngineCooledDown("ddg")) return [];
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 256 * 1024,
     timeoutMs: FREE_WEB_TIMEOUT_MS,
     signal,
@@ -564,6 +571,7 @@ export async function searchBingWeb(
   const langParam = hasCjk(query) ? "&setlang=zh-Hans" : "&setlang=en-US";
   const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}${langParam}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 320 * 1024,
     timeoutMs: FREE_WEB_TIMEOUT_MS,
     signal,
@@ -633,6 +641,8 @@ async function postJsonWithTimeout(
   try {
     const res = await getWebFetch(fetchImpl)(url, {
       method: "POST",
+      redirect: "error",
+      credentials: "omit",
       headers: {
         "Content-Type": "application/json",
         ...headers,
@@ -785,6 +795,7 @@ export async function searchBrave(
     query,
   )}&count=${Math.max(1, Math.min(limit, 8))}`;
   const res = await fetchBoundedDocument(url, {
+    providerEndpoint: true,
     maxBytes: 256 * 1024,
     timeoutMs: PRO_PROVIDER_TIMEOUT_MS,
     signal,
@@ -874,7 +885,8 @@ function dedupeResults(
   for (const bucket of buckets) {
     for (const item of bucket) {
       if (out.length >= maxTotal) return out;
-      const urlKey = item.url.replace(/\/+$/, "").toLowerCase();
+      if (!isSafePublicHttpUrl(item.url)) continue;
+      const urlKey = webUrlKey(item.url);
       const titleKey = item.title
         .toLowerCase()
         .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "")

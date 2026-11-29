@@ -4,7 +4,7 @@ import {
   resolveLinkCardsBatch,
   webSourceToLinkCard,
 } from "./cardResolver";
-import { extractUrlsFromText, normalizeHttpUrl } from "./urlSafety";
+import { extractUrlsFromText, normalizeHttpUrl, webUrlKey } from "./urlSafety";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -258,7 +258,7 @@ export function renderLinkCardElement(
   };
   root.addEventListener("click", open);
   root.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
+    if (e.target === root && (e.key === "Enter" || e.key === " ")) {
       open(e);
     }
   });
@@ -360,31 +360,34 @@ function mountCollapsibleCardsSection(params: {
   }
 
   const list = createHtmlEl(doc, "div", "llm-link-cards-list");
-  let expanded = false;
-
-  const renderItems = () => {
-    list.textContent = "";
-    const visible = expanded ? cards : cards.slice(0, DEFAULT_VISIBLE_CARDS);
-    for (const card of visible) {
-      list.appendChild(renderLinkCardElement(doc, card, labels, handlers));
-    }
-    if (cards.length > DEFAULT_VISIBLE_CARDS) {
-      const moreBtn = createHtmlEl(doc, "button", "llm-link-cards-more-btn");
-      moreBtn.type = "button";
-      moreBtn.textContent = expanded
+  for (const card of cards.slice(0, DEFAULT_VISIBLE_CARDS)) {
+    list.appendChild(renderLinkCardElement(doc, card, labels, handlers));
+  }
+  if (cards.length > DEFAULT_VISIBLE_CARDS) {
+    let extraCards: HTMLDivElement[] | undefined;
+    const moreBtn = createHtmlEl(doc, "button", "llm-link-cards-more-btn");
+    moreBtn.type = "button";
+    moreBtn.textContent = labels.expandAll(cards.length);
+    moreBtn.setAttribute("aria-expanded", "false");
+    moreBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const expand = moreBtn.getAttribute("aria-expanded") === "false";
+      if (expand) {
+        extraCards ??= cards
+          .slice(DEFAULT_VISIBLE_CARDS)
+          .map((card) => renderLinkCardElement(doc, card, labels, handlers));
+        moreBtn.before(...extraCards);
+      } else {
+        extraCards?.forEach((card) => card.remove());
+      }
+      moreBtn.setAttribute("aria-expanded", String(expand));
+      moreBtn.textContent = expand
         ? labels.collapse
         : labels.expandAll(cards.length);
-      moreBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        expanded = !expanded;
-        renderItems();
-      });
-      list.appendChild(moreBtn);
-    }
-  };
-
-  renderItems();
+    });
+    list.appendChild(moreBtn);
+  }
   section.appendChild(list);
   container.appendChild(section);
   return section;
@@ -415,7 +418,7 @@ function upgradeStandaloneParagraphLinks(params: {
 
     const normalized = normalizeHttpUrl(href);
     if (!normalized) continue;
-    const key = normalized.replace(/\/+$/, "").toLowerCase();
+    const key = webUrlKey(normalized);
     const card =
       cardsByKey.get(key) ||
       buildFallbackLinkCard(normalized, {
@@ -433,10 +436,8 @@ function upgradeStandaloneParagraphLinks(params: {
     toCardBtn.setAttribute("aria-label", labels.switchToCard);
     toCardBtn.appendChild(createActionSvg(doc, "card"));
 
-    let showingCard = true;
     const cardEl = renderLinkCardElement(doc, card, labels, handlers, {
       onTogglePlainLink: () => {
-        showingCard = false;
         cardEl.style.display = "none";
         plainWrap.style.display = "inline-flex";
       },
@@ -444,15 +445,14 @@ function upgradeStandaloneParagraphLinks(params: {
     toCardBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      showingCard = true;
-      cardEl.style.display = "";
+      const current = host.querySelector<HTMLElement>(".llm-link-card");
+      if (current) current.style.display = "";
       plainWrap.style.display = "none";
     });
     plainWrap.append(clonedLink, toCardBtn);
     host.append(cardEl, plainWrap);
     p.replaceWith(host);
     upgradedKeys.add(key);
-    void showingCard;
   }
 
   return upgradedKeys;
@@ -492,7 +492,7 @@ export function enhanceBubbleLinkCards(params: {
   const addEntry = (url: string, fallbackTitle?: string) => {
     const normalized = normalizeHttpUrl(url);
     if (!normalized) return;
-    const key = normalized.replace(/\/+$/, "").toLowerCase();
+    const key = webUrlKey(normalized);
     if (seen.has(key)) return;
     seen.add(key);
     entryList.push({ url: normalized, fallbackTitle });
@@ -511,7 +511,7 @@ export function enhanceBubbleLinkCards(params: {
   const buildInitialMap = (cards: LinkCardMetadata[]) => {
     const map = new Map<string, LinkCardMetadata>();
     for (const c of cards) {
-      map.set(c.url.replace(/\/+$/, "").toLowerCase(), c);
+      map.set(webUrlKey(c.url), c);
     }
     return map;
   };
@@ -520,13 +520,13 @@ export function enhanceBubbleLinkCards(params: {
   const sourceMap = new Map<string, LinkCardMetadata>();
   for (const src of webSources || []) {
     const card = webSourceToLinkCard(src);
-    sourceMap.set(card.url.replace(/\/+$/, "").toLowerCase(), card);
+    sourceMap.set(webUrlKey(card.url), card);
   }
 
   const initialCards: LinkCardMetadata[] = [];
   const missingEntries: Array<{ url: string; fallbackTitle?: string }> = [];
   for (const entry of entryList) {
-    const key = entry.url.replace(/\/+$/, "").toLowerCase();
+    const key = webUrlKey(entry.url);
     const known = persistedMap.get(key) || sourceMap.get(key);
     if (known) {
       initialCards.push(known);
@@ -542,7 +542,6 @@ export function enhanceBubbleLinkCards(params: {
   }
 
   const renderCardsIntoBubble = (cards: LinkCardMetadata[]) => {
-    if (!bubble.isConnected) return;
     // Remove previous tray if re-rendering after async metadata arrives
     for (const old of Array.from(
       bubble.querySelectorAll(":scope > .llm-web-sources-section"),
@@ -563,14 +562,14 @@ export function enhanceBubbleLinkCards(params: {
             ".llm-link-card",
           ) as HTMLElement | null;
           const cardUrl = cardNode?.dataset.cardUrl || "";
-          const key = cardUrl.replace(/\/+$/, "").toLowerCase();
+          const key = webUrlKey(cardUrl);
           if (!key) continue;
           upgradedStandalone.add(key);
           const updated = cardsByKey.get(key);
           if (updated && cardNode) {
-            const plainWrap = host.querySelector(
+            const plainWrap = host.querySelector<HTMLElement>(
               ".llm-standalone-plain-link",
-            ) as HTMLElement | null;
+            );
             const replacement = renderLinkCardElement(
               doc,
               updated,
@@ -585,9 +584,7 @@ export function enhanceBubbleLinkCards(params: {
                   }
                 : undefined,
             );
-            if (cardNode.style.display === "none") {
-              replacement.style.display = "none";
-            }
+            replacement.style.display = cardNode.style.display;
             cardNode.replaceWith(replacement);
           }
         }
@@ -603,12 +600,12 @@ export function enhanceBubbleLinkCards(params: {
     }
 
     const webSourceKeys = new Set(
-      (webSources || []).map((s) => s.url.replace(/\/+$/, "").toLowerCase()),
+      (webSources || []).map((s) => webUrlKey(s.url)),
     );
     const trayCards = isUser
       ? cards
       : cards.filter((card) => {
-          const key = card.url.replace(/\/+$/, "").toLowerCase();
+          const key = webUrlKey(card.url);
           // Keep grounded webSources in the footer tray even if also shown standalone;
           // avoid duplicating pure standalone links that aren't webSources.
           return webSourceKeys.has(key) || !upgradedStandalone.has(key);
@@ -642,10 +639,10 @@ export function enhanceBubbleLinkCards(params: {
       if (signal?.aborted || !bubble.isConnected || !resolved.length) return;
       const mergedMap = buildInitialMap(initialCards);
       for (const card of resolved) {
-        mergedMap.set(card.url.replace(/\/+$/, "").toLowerCase(), card);
+        mergedMap.set(webUrlKey(card.url), card);
       }
       const mergedCards = entryList
-        .map((e) => mergedMap.get(e.url.replace(/\/+$/, "").toLowerCase()))
+        .map((e) => mergedMap.get(webUrlKey(e.url)))
         .filter((c): c is LinkCardMetadata => Boolean(c));
       renderCardsIntoBubble(mergedCards);
       onCardsPersisted?.(mergedCards);

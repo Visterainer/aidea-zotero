@@ -1,6 +1,6 @@
 # AIdea 使用手册 · User guide
 
-AIdea 4.0.2 · Zotero 7–10
+AIdea 4.1.0 · Zotero 7–10
 
 [网页版使用手册 · Online user guide](https://visterainer.github.io/aidea-zotero/guide/)
 

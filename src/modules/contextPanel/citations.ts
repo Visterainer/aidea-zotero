@@ -119,7 +119,8 @@ export function citationMarkdown(
     if (!ref) return "";
     const label = citationLabel(ref, !exportMode);
     if (ref.url && /^https?:\/\//i.test(ref.url)) {
-      return `[${label}](${ref.url})`;
+      const url = ref.url.replace(/\(/g, "%28").replace(/\)/g, "%29");
+      return `[${label}](${url})`;
     }
     const url = exportMode
       ? citationSourceUrl(ref)

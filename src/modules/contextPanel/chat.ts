@@ -1,3 +1,4 @@
+import { webUrlKey } from "../webAccess/urlSafety";
 import { isGlobalChatKey } from "../../utils/chatTransfer";
 import { fileEvidence } from "./fileEvidence";
 import {
@@ -186,6 +187,7 @@ import {
   buildNativeWebSources,
   canUseNativeWebSearch,
   prepareWebGrounding,
+  type WebGroundingResult,
 } from "../webAccess/webGrounding";
 import {
   isNativeWebSearchUnsupportedError,
@@ -1429,6 +1431,7 @@ export async function prepareChatRequest(params: {
   signal?: AbortSignal;
   inReader?: boolean;
   webAccessOverride?: WebAccessSettings;
+  webQuery?: string;
   setStatusSafely: (
     text: string,
     kind: Parameters<typeof setStatus>[2],
@@ -1441,8 +1444,7 @@ export async function prepareChatRequest(params: {
   webSources: WebSourceRef[];
   useNativeWebSearch: boolean;
   webDegraded: boolean;
-  webSettings: WebAccessSettings;
-  basePaperTitle: string;
+  prepareWebFallback: () => Promise<WebGroundingResult | undefined>;
 }> {
   throwIfRequestAborted(params.signal);
   const limits = resolveInputBudget(
@@ -1633,64 +1635,18 @@ export async function prepareChatRequest(params: {
     }
   }
   const webSettings = params.webAccessOverride || getWebAccessSettings();
-  const basePaperTitle =
-    pool.basePdfTitle ||
-    String(targets[0]?.item?.getField?.("title") || "").trim();
-  const useNativeWebSearch = canUseNativeWebSearch({
-    apiBase: params.apiBase,
-    model: params.model,
-    settings: webSettings,
-    unsupportedCache: nativeWebSearchUnsupportedCache,
-  });
-  let webContextText = "";
-  let webEvidenceRefs: EvidenceRef[] = [];
-  let webSources: WebSourceRef[] = [];
-  let webDegraded = false;
-  if (webSettings.mode !== "off") {
-    const i18n = getPanelI18n();
-    const webTokenBudget = Math.min(
-      2200,
-      Math.max(480, Math.floor(available * 0.25)),
-    );
-    if (!useNativeWebSearch) {
-      params.setStatusSafely(i18n.webSearching, "ready");
-    }
-    try {
-      const grounding = await prepareWebGrounding({
-        question: params.question,
-        settings: webSettings,
-        paperTitle: basePaperTitle,
-        inReader:
-          params.inReader ??
-          Boolean(pool.basePdfItemId && !pool.basePdfRemoved),
-        tokenBudget: webTokenBudget,
-        skipSearch: useNativeWebSearch,
-        signal: params.signal,
-      });
-      webContextText = grounding.contextText;
-      webEvidenceRefs = grounding.evidenceRefs;
-      webSources = grounding.webSources;
-      webDegraded = grounding.degraded;
-      if (grounding.degraded) {
-        params.setStatusSafely(i18n.webDegradedOffline, "warning");
-      } else if (grounding.webSources.length > 0) {
-        params.setStatusSafely(
-          i18n.webFoundSources(grounding.webSources.length),
-          "ready",
-        );
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") throw err;
-      ztoolkit.log("LLM: web grounding unavailable, degrading to offline", err);
-      webDegraded = true;
-      params.setStatusSafely(i18n.webDegradedOffline, "warning");
-    }
-  }
-
+  const webQuery = params.webQuery?.trim() || "";
+  const useNativeWebSearch =
+    Boolean(webQuery) &&
+    canUseNativeWebSearch({
+      apiBase: params.apiBase,
+      model: params.model,
+      settings: webSettings,
+      unsupportedCache: nativeWebSearchUnsupportedCache,
+    });
   let combinedContext = [
     CITATION_GUIDANCE,
     ...results.map((r) => r.text),
-    webContextText,
     memory,
   ]
     .filter(Boolean)
@@ -1707,18 +1663,6 @@ export async function prepareChatRequest(params: {
       .sort((a, b) => b.text.length - a.text.length)
       .find((r) => r.evidenceRefs.length);
     if (!largest) {
-      if (webContextText) {
-        webContextText = "";
-        webEvidenceRefs = [];
-        combinedContext = [
-          CITATION_GUIDANCE,
-          ...results.map((r) => r.text),
-          memory,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-        continue;
-      }
       throw new Error(
         "Input budget is too small for the selected material / 当前输入预算不足",
       );
@@ -1738,14 +1682,61 @@ export async function prepareChatRequest(params: {
           (_match, prefix: string) => `${prefix}${largest.coverage.supplied}`,
         );
     else largest.text = "";
-    combinedContext = [
-      CITATION_GUIDANCE,
-      ...results.map((r) => r.text),
-      webContextText,
-      memory,
-    ]
+    combinedContext = [CITATION_GUIDANCE, ...results.map((r) => r.text), memory]
       .filter(Boolean)
       .join("\n\n");
+  }
+  // Admit whole web sources only if the final serialized request still fits.
+  // The same check runs again after a native tool rejection.
+  const webSources: WebSourceRef[] = [];
+  const webEvidenceRefs: EvidenceRef[] = [];
+  const withWeb = (context: string) =>
+    [combinedContext, context].filter(Boolean).join("\n\n");
+  const ground = async (fallback: boolean) => {
+    if (webSettings.mode === "off" || !webQuery) return;
+    const i18n = getPanelI18n();
+    if (!useNativeWebSearch || fallback)
+      params.setStatusSafely(i18n.webSearching, "ready");
+    const grounding = await prepareWebGrounding({
+      question: webQuery,
+      settings: fallback
+        ? { ...webSettings, readPastedUrls: false }
+        : webSettings,
+      inReader:
+        params.inReader ?? Boolean(pool.basePdfItemId && !pool.basePdfRemoved),
+      tokenBudget: Math.min(2200, Math.max(480, Math.floor(available * 0.25))),
+      skipSearch: useNativeWebSearch && !fallback,
+      existingSources: webSources,
+      fitsContext: (context) =>
+        fixed +
+          historyTokens(llmHistory) +
+          estimateTokens(formatDocumentContext(withWeb(context))) <=
+        limits.inputTokens,
+      signal: params.signal,
+    });
+    if (grounding.degraded)
+      params.setStatusSafely(i18n.webDegradedOffline, "warning");
+    else if (grounding.webSources.length)
+      params.setStatusSafely(
+        i18n.webFoundSources(grounding.webSources.length),
+        "ready",
+      );
+    return grounding;
+  };
+  let webDegraded = false;
+  try {
+    const grounding = await ground(false);
+    if (grounding) {
+      combinedContext = withWeb(grounding.contextText);
+      webEvidenceRefs.push(...grounding.evidenceRefs);
+      webSources.push(...grounding.webSources);
+      webDegraded = grounding.degraded;
+    }
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") throw err;
+    webDegraded = true;
+    params.setStatusSafely(getPanelI18n().webDegradedOffline, "warning");
+    ztoolkit.log("LLM: web grounding unavailable", err);
   }
   const citations = [
     ...results.flatMap((r) => r.evidenceRefs),
@@ -1794,8 +1785,7 @@ export async function prepareChatRequest(params: {
     webSources,
     useNativeWebSearch,
     webDegraded,
-    webSettings,
-    basePaperTitle,
+    prepareWebFallback: () => ground(true),
   };
 }
 
@@ -1808,7 +1798,7 @@ function mergeUniqueWebSources(
   for (const list of [existing || [], incoming]) {
     for (const item of list) {
       if (!item?.url) continue;
-      const key = item.url.replace(/\/+$/, "").toLowerCase();
+      const key = webUrlKey(item.url);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(item);
@@ -1831,9 +1821,7 @@ async function streamChatWithWebFallback(params: {
   maxTokens?: number;
   reasoningEffort?: string;
   useNativeWebSearch: boolean;
-  webSettings: WebAccessSettings;
-  basePaperTitle: string;
-  inReader: boolean;
+  prepareWebFallback: () => Promise<WebGroundingResult | undefined>;
   assistantMessage: Message;
   setStatusSafely: (
     text: string,
@@ -1885,20 +1873,13 @@ async function streamChatWithWebFallback(params: {
     params.setStatusSafely(i18n.webSearching, "ready");
     let fallbackContext = params.combinedContext;
     try {
-      const grounding = await prepareWebGrounding({
-        question: params.question,
-        settings: params.webSettings,
-        paperTitle: params.basePaperTitle,
-        inReader: params.inReader,
-        skipSearch: false,
-        signal: params.signal,
-      });
-      if (grounding.contextText) {
+      const grounding = await params.prepareWebFallback();
+      if (grounding?.contextText) {
         fallbackContext = [params.combinedContext, grounding.contextText]
           .filter(Boolean)
           .join("\n\n");
       }
-      if (grounding.evidenceRefs.length || grounding.webSources.length) {
+      if (grounding?.webSources.length) {
         params.assistantMessage.contextRefs = {
           ...params.assistantMessage.contextRefs,
           citations: [
@@ -1910,14 +1891,6 @@ async function streamChatWithWebFallback(params: {
             grounding.webSources,
           ),
         };
-      }
-      if (grounding.degraded) {
-        params.setStatusSafely(i18n.webDegradedOffline, "warning");
-      } else if (grounding.webSources.length > 0) {
-        params.setStatusSafely(
-          i18n.webFoundSources(grounding.webSources.length),
-          "ready",
-        );
       }
     } catch (fallbackErr) {
       if ((fallbackErr as { name?: string })?.name === "AbortError") {
@@ -2877,11 +2850,11 @@ async function runEditUserMessageAndRetry(
       documentCoverage,
       webSources,
       useNativeWebSearch,
-      webSettings,
-      basePaperTitle,
+      prepareWebFallback,
     } = await prepareChatRequest({
       item,
       question,
+      webQuery: nextUserMessage.text,
       imageCount: Math.min(
         MAX_SELECTED_IMAGES,
         screenshotImages.length + generatedImageContext.length,
@@ -2955,9 +2928,7 @@ async function runEditUserMessageAndRetry(
         maxTokens: effectiveRequestConfig.advanced?.maxTokens,
         reasoningEffort: effectiveRequestConfig.reasoningEffort,
         useNativeWebSearch,
-        webSettings,
-        basePaperTitle,
-        inReader,
+        prepareWebFallback,
         assistantMessage,
         setStatusSafely,
         onDelta: (delta) => {
@@ -3205,11 +3176,11 @@ async function runRetryLatestAssistantResponse(
       documentCoverage,
       webSources,
       useNativeWebSearch,
-      webSettings,
-      basePaperTitle,
+      prepareWebFallback,
     } = await prepareChatRequest({
       item,
       question,
+      webQuery: retryPair.userMessage.text,
       imageCount: Math.min(
         MAX_SELECTED_IMAGES,
         screenshotImages.length + generatedImageContext.length,
@@ -3283,9 +3254,7 @@ async function runRetryLatestAssistantResponse(
         maxTokens: effectiveRequestConfig.advanced?.maxTokens,
         reasoningEffort: effectiveRequestConfig.reasoningEffort,
         useNativeWebSearch,
-        webSettings,
-        basePaperTitle,
-        inReader,
+        prepareWebFallback,
         assistantMessage,
         setStatusSafely,
         onDelta: (delta) => {
@@ -3570,11 +3539,13 @@ async function runSendQuestion(
       documentCoverage,
       webSources,
       useNativeWebSearch,
-      webSettings,
-      basePaperTitle,
+      prepareWebFallback,
     } = await prepareChatRequest({
       item,
       question,
+      webQuery:
+        displayQuestion ??
+        (selectedTexts?.length || attachments?.length ? "" : question),
       imageCount: Math.min(
         MAX_SELECTED_IMAGES,
         imageCount + generatedImageContext.length,
@@ -3653,9 +3624,7 @@ async function runSendQuestion(
         maxTokens: effectiveRequestConfig.advanced?.maxTokens,
         reasoningEffort: effectiveRequestConfig.reasoningEffort,
         useNativeWebSearch,
-        webSettings,
-        basePaperTitle,
-        inReader,
+        prepareWebFallback,
         assistantMessage,
         setStatusSafely,
         onDelta: (delta) => {

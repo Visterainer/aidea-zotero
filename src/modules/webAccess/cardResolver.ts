@@ -11,6 +11,7 @@ import {
   isLoginOrChallengePage,
   isSafePublicHttpUrl,
   normalizeHttpUrl,
+  webUrlKey,
 } from "./urlSafety";
 
 const CARD_CACHE_MAX_ENTRIES = 256;
@@ -25,19 +26,18 @@ type CacheEntry = {
 };
 
 const linkCardCache = new Map<string, CacheEntry>();
-const inFlightCardRequests = new Map<string, Promise<LinkCardMetadata>>();
+const inFlightCardRequests = new Map<
+  string,
+  { signal?: AbortSignal; task: Promise<LinkCardMetadata> }
+>();
 
 export function clearLinkCardCache(): void {
   linkCardCache.clear();
   inFlightCardRequests.clear();
 }
 
-function cacheKeyForUrl(url: string): string {
-  return url.trim().replace(/\/+$/, "").toLowerCase();
-}
-
 function getCachedCard(url: string): LinkCardMetadata | null {
-  const key = cacheKeyForUrl(url);
+  const key = webUrlKey(url);
   const entry = linkCardCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
@@ -51,7 +51,7 @@ function getCachedCard(url: string): LinkCardMetadata | null {
 }
 
 function setCachedCard(url: string, card: LinkCardMetadata): void {
-  const key = cacheKeyForUrl(url);
+  const key = webUrlKey(url);
   const ttl = card.degraded ? CARD_FAILURE_TTL_MS : CARD_SUCCESS_TTL_MS;
   linkCardCache.delete(key);
   linkCardCache.set(key, { card, expiresAt: Date.now() + ttl });
@@ -202,17 +202,17 @@ export async function resolveLinkCard(
     });
   }
 
-  const targetKey = cacheKeyForUrl(normalized);
+  const targetKey = webUrlKey(normalized);
 
   // Level 1a: Persisted message-level linkCards cache
   const fromPersisted = options.cachedCards?.find(
-    (card) => card?.url && cacheKeyForUrl(card.url) === targetKey,
+    (card) => card?.url && webUrlKey(card.url) === targetKey,
   );
   if (fromPersisted) return fromPersisted;
 
   // Level 1b: Grounded webSources from this message (zero extra requests!)
   const fromSource = options.webSources?.find(
-    (src) => src?.url && cacheKeyForUrl(src.url) === targetKey,
+    (src) => src?.url && webUrlKey(src.url) === targetKey,
   );
   if (fromSource) {
     const card = webSourceToLinkCard(fromSource);
@@ -226,7 +226,8 @@ export async function resolveLinkCard(
 
   // Deduplicate concurrent requests for the same URL
   const existingFlight = inFlightCardRequests.get(targetKey);
-  if (existingFlight) return existingFlight;
+  if (existingFlight && existingFlight.signal === options.signal)
+    return existingFlight.task;
 
   const task = (async (): Promise<LinkCardMetadata> => {
     const brand = detectLinkBrand(normalized);
@@ -333,11 +334,12 @@ export async function resolveLinkCard(
     return card;
   })();
 
-  inFlightCardRequests.set(targetKey, task);
+  inFlightCardRequests.set(targetKey, { signal: options.signal, task });
   try {
     return await task;
   } finally {
-    inFlightCardRequests.delete(targetKey);
+    if (inFlightCardRequests.get(targetKey)?.task === task)
+      inFlightCardRequests.delete(targetKey);
   }
 }
 
@@ -356,7 +358,7 @@ export async function resolveLinkCardsBatch(
   for (const entry of entries) {
     const normalized = normalizeHttpUrl(entry.url);
     if (!normalized || !isSafePublicHttpUrl(normalized)) continue;
-    const key = cacheKeyForUrl(normalized);
+    const key = webUrlKey(normalized);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push({ url: normalized, fallbackTitle: entry.fallbackTitle });

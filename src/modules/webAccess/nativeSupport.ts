@@ -1,3 +1,4 @@
+import { webUrlKey } from "./urlSafety";
 import type { NativeWebCitation } from "./types";
 
 export class NativeWebSearchUnsupportedError extends Error {
@@ -64,7 +65,7 @@ export function extractUrlCitationsFromResponsesNode(
           ? typed.url_citation.url.trim()
           : "";
     if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
-    const key = rawUrl.toLowerCase();
+    const key = webUrlKey(rawUrl);
     if (seen.has(key)) return;
     seen.add(key);
     const title =

@@ -135,6 +135,135 @@ describe("reading context and citations", function () {
     });
   }
 
+  it("keeps selected and attached material out of search queries on initial requests and native fallback", async function () {
+    const item = await paper(91, ["Local paper. ".repeat(15)]);
+    const original = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = async (input) => {
+      calls.push(decodeURIComponent(String(input)));
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              title: "Public source",
+              url: "https://example.com/Case",
+              content: "Useful evidence",
+            },
+          ],
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    };
+    try {
+      const args = {
+        item,
+        question:
+          "PRIVATE_SELECTION https://example.com/private PDF PRIVATE_FILE.txt",
+        webQuery: "topic words",
+        imageCount: 0,
+        fileCount: 0,
+        paperContexts: [],
+        apiKey: "",
+        model: "test",
+        conversationKey: 700,
+        historyForLLM: [],
+        setStatusSafely: () => {},
+      };
+      const settings = {
+        mode: "auto" as const,
+        provider: "searxng" as const,
+        searxngUrl: "http://localhost:8080",
+        apiKey: "",
+        linkCardsEnabled: true,
+        readPastedUrls: true,
+        jinaFallbackEnabled: false,
+      };
+      const first = await prepareChatRequest({
+        ...args,
+        apiBase: "chat",
+        webAccessOverride: settings,
+      });
+      assert.isAbove(first.webSources.length, 0);
+      assert.include(calls.join(" "), "topic words");
+      assert.notMatch(calls.join(" "), /PRIVATE|example\.com\/private/);
+      calls.length = 0;
+      const retry = await prepareChatRequest({
+        ...args,
+        apiBase: "https://provider.example/v1/responses",
+        webAccessOverride: { ...settings, provider: "auto" },
+      });
+      assert.isTrue(retry.useNativeWebSearch);
+      assert.isEmpty(calls);
+      await retry.prepareWebFallback();
+      assert.include(calls.join(" "), "topic words");
+      assert.notMatch(calls.join(" "), /PRIVATE|example\.com\/private/);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("drops web references together with evidence when either request has no budget for the source", async function () {
+    const item = await paper(92, [
+      "First paragraph of the local document. ".repeat(40),
+    ]);
+    const original = globalThis.fetch;
+    const hit = {
+      title: "Synthetic source",
+      url: "https://example.com/source",
+      content: "Web source content. ".repeat(30),
+      snippet: "Web source content. ".repeat(30),
+    };
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ results: [hit], query: { search: [hit] } }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    try {
+      const args = {
+        item,
+        question: "Compare methods",
+        webQuery: "Compare methods",
+        imageCount: 0,
+        fileCount: 0,
+        paperContexts: [],
+        apiKey: "",
+        model: "test",
+        conversationKey: 701,
+        historyForLLM: [],
+        setStatusSafely: () => {},
+        advanced: { contextWindowTokens: 3000, maxTokens: 1024 },
+      };
+      const settings = {
+        mode: "auto" as const,
+        provider: "searxng" as const,
+        searxngUrl: "http://localhost:8080",
+        apiKey: "",
+        linkCardsEnabled: true,
+        readPastedUrls: false,
+        jinaFallbackEnabled: false,
+      };
+      const initial = await prepareChatRequest({
+        ...args,
+        apiBase: "chat",
+        webAccessOverride: settings,
+      });
+      assert.notInclude(initial.combinedContext, "Online Sources:");
+      assert.isEmpty(initial.webSources);
+      assert.isEmpty(initial.citations.filter((c) => c.kind === "web"));
+      const native = await prepareChatRequest({
+        ...args,
+        apiBase: "https://provider.example/v1/responses",
+        webAccessOverride: { ...settings, provider: "auto" },
+      });
+      const fallback = await native.prepareWebFallback();
+      assert.isEmpty(fallback!.contextText);
+      assert.isEmpty(fallback!.evidenceRefs);
+      assert.isEmpty(fallback!.webSources);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   for (const singleBlock of [false, true])
     it(`retains recalled memory and accurate coverage when final checking drops ${singleBlock ? "the only block" : "an evidence block"}`, async function () {
       // The document fits its escaped-text budget. Escaping recalled memory
