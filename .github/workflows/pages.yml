@@ -48,6 +48,9 @@ jobs:
           fi
           "$python_bin" -c "from pdf2zh_next.main import cli"
           "$engine_bin" --help >/dev/null
+          if [[ "${{ matrix.bridge }}" == "2" ]]; then
+            "$python_bin" -I addon/scripts/aidea_verify_layout.py
+          fi
           "$python_bin" -B -m unittest discover -s test/pdfTranslator -p 'test_*.py'
 
   build:

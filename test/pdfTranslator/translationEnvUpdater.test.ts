@@ -4,6 +4,8 @@ import {
   BUNDLED_ENV_REQUIREMENTS,
 } from "../../src/modules/pdfTranslator/bundledEnvironment";
 
+const isWindows = process.platform === "win32";
+
 describe("translation environment updater", function () {
   let inspect: typeof import("../../src/modules/pdfTranslator/translationEnvUpdater").inspectTranslationEnvironment;
   let installOrUpdate: typeof import("../../src/modules/pdfTranslator/translationEnvUpdater").installOrUpdateTranslationEnvironment;
@@ -15,7 +17,45 @@ describe("translation environment updater", function () {
   let installSucceeds = false;
   let failingSource = "";
   let probeOutput = "";
-  const scripts: string[] = [];
+  const pyRelativePath = isWindows ? "Scripts/python.exe" : "bin/python";
+  const cliRelativePath = isWindows
+    ? "Scripts/pdf2zh_next.exe"
+    : "bin/pdf2zh_next";
+  const resourceRoot = "jar:file:///addons/aidea@visterainer.xpi!/";
+  const probeSource = "# UTF-8\nprint('روش پژوهش')\n";
+  const probeDirs: string[] = [];
+  let probeFails = false;
+  const syncs: { mirror: string; pythonMirror: boolean; hashes: boolean }[] =
+    [];
+  const layoutChecks: { python: string; path: string }[] = [];
+  let createdVenv = false;
+
+  function simulateCommand(
+    args: string[],
+    exe: string,
+    mirror: string,
+    pythonMirror: boolean,
+  ): number {
+    if (args.includes("venv")) createdVenv = true;
+    if (args.includes("sync")) {
+      syncs.push({
+        mirror,
+        pythonMirror,
+        hashes: args.includes("--require-hashes"),
+      });
+      return !installSucceeds ||
+        failingSource === (mirror ? "mirror" : "official")
+        ? 1
+        : 0;
+    }
+    if (args[0] === "-I") {
+      assert.lengthOf(args, 2);
+      assert.equal(files.get(args[1]), probeSource);
+      layoutChecks.push({ python: exe, path: args[1] });
+      return probeFails ? 1 : 0;
+    }
+    return 0;
+  }
   const oldDir = "/tmp/aidea-test-profile/aidea-translate-env-v2-r0-old";
 
   before(async function () {
@@ -26,14 +66,23 @@ describe("translation environment updater", function () {
       "Components",
       "fetch",
       "ztoolkit",
+      "rootURI",
+      "ChromeUtils",
     ]) {
       original[name] = (globalThis as any)[name];
     }
+    (globalThis as any).rootURI = resourceRoot;
     (globalThis as any).Zotero = {
-      isWin: false,
-      isMac: true,
+      isWin: isWindows,
+      isMac: !isWindows,
       Profile: { dir: "/tmp/aidea-test-profile" },
       DataDirectory: { dir: "/tmp/aidea-test-data" },
+      File: {
+        getResourceAsync: async (url: string) => {
+          assert.equal(url, resourceRoot + "scripts/aidea_verify_layout.py");
+          return probeSource;
+        },
+      },
       Prefs: {
         get(key: string) {
           return prefs.get(key) || "";
@@ -51,9 +100,17 @@ describe("translation environment updater", function () {
       exists: async (path: string) =>
         files.has(path) ||
         path === "/tmp/aidea-test-home/.local/bin/uv" ||
-        (installSucceeds && /\/bin\/(python|pdf2zh_next)$/.test(path)),
+        path === "C:\\tools\\uv.exe" ||
+        (installSucceeds &&
+          (path.endsWith("/" + pyRelativePath) ||
+            path.endsWith("/" + cliRelativePath))),
       getChildren: async () => children,
-      read: async () => new Uint8Array([35, 33]),
+      createUniqueDirectory: async (parent: string, prefix: string) => {
+        const dir = `${parent}/${prefix}-${probeDirs.length}`;
+        probeDirs.push(dir);
+        return dir;
+      },
+      read: async () => new Uint8Array(isWindows ? [77, 90] : [35, 33]),
       readUTF8: async (path: string) => files.get(path) || "",
       writeUTF8: async (path: string, contents: string) => {
         files.set(path, contents);
@@ -68,8 +125,12 @@ describe("translation environment updater", function () {
       classes: {
         "@mozilla.org/process/environment;1": {
           getService: () => ({
-            get: (name: string) =>
-              name === "HOME" ? "/tmp/aidea-test-home" : "",
+            get: (name: string) => {
+              if (name === "HOME") return "/tmp/aidea-test-home";
+              if (isWindows && name === "UV_INSTALL_DIR") return "C:\\tools";
+              if (name === "PROCESSOR_ARCHITECTURE") return probeOutput;
+              return "";
+            },
           }),
         },
         "@mozilla.org/file/local;1": {
@@ -93,24 +154,57 @@ describe("translation environment updater", function () {
               observer: { observe: (subject: null, topic: string) => void },
             ) {
               const script = files.get(args[0]) || "";
-              scripts.push(script);
               const log = script.match(/2>["']([^"']+)["']/)?.[1];
-              if (log && script.includes("uname -m")) {
+              if (log && script.includes("uname -m"))
                 files.set(log, probeOutput);
-              }
-              const usesMirror = script.includes("UV_DEFAULT_INDEX");
-              const sourceFails =
-                script.includes("'sync'") &&
-                failingSource === (usesMirror ? "mirror" : "official");
-              this.exitValue =
-                (!installSucceeds && script.includes("'sync'")) || sourceFails
-                  ? 1
-                  : 0;
+              // These checks inspect the simple quoted path and flag arguments used by uv and the layout probe.
+              const command =
+                script.split("\n").find((line) => line.startsWith("'")) || "";
+              const [exe, ...argv] = Array.from(
+                command.matchAll(/'([^']*)'/g),
+                (match) => match[1],
+              );
+              // stderr redirection is appended after the command, not passed as an argument.
+              if (log && argv.at(-1) === log) argv.pop();
+              this.exitValue = simulateCommand(
+                argv,
+                exe,
+                script.match(/UV_DEFAULT_INDEX='([^']+)'/)?.[1] || "",
+                script.includes("UV_PYTHON_INSTALL_MIRROR="),
+              );
               observer.observe(null, "process-finished");
             },
           }),
         },
       },
+    };
+    (globalThis as any).ChromeUtils = {
+      importESModule: () => ({
+        Subprocess: {
+          call: async ({
+            command,
+            arguments: args,
+            environment,
+          }: {
+            command: string;
+            arguments: string[];
+            environment?: Record<string, string>;
+          }) => {
+            const exitCode = simulateCommand(
+              args,
+              command,
+              environment?.UV_DEFAULT_INDEX || "",
+              !!environment?.UV_PYTHON_INSTALL_MIRROR,
+            );
+            return {
+              stdin: { close: async () => {} },
+              stdout: { read: async () => new ArrayBuffer(0) },
+              stderr: { read: async () => new ArrayBuffer(0) },
+              wait: async () => ({ exitCode }),
+            };
+          },
+        },
+      }),
     };
     (globalThis as any).fetch = async () => {
       throw new Error("offline");
@@ -144,7 +238,12 @@ describe("translation environment updater", function () {
     installSucceeds = false;
     failingSource = "";
     probeOutput = "";
-    scripts.length = 0;
+    probeDirs.length = 0;
+    probeFails = false;
+    (globalThis as any).IOUtils.getChildren = async () => children;
+    syncs.length = 0;
+    layoutChecks.length = 0;
+    createdVenv = false;
     (globalThis as any).Zotero.locale = "en-US";
   });
 
@@ -175,8 +274,8 @@ describe("translation environment updater", function () {
       sha256: BUNDLED_ENV_MANIFEST.requirementsSha256,
     });
     prefs.set(key, current);
-    files.set(`${oldDir}/bin/python`, "");
-    files.set(`${oldDir}/bin/pdf2zh_next`, "");
+    files.set(`${oldDir}/${pyRelativePath}`, "");
+    files.set(`${oldDir}/${cliRelativePath}`, "");
     files.set(`${oldDir}/requirements.lock`, BUNDLED_ENV_REQUIREMENTS);
     let failed = false;
     try {
@@ -226,8 +325,50 @@ describe("translation environment updater", function () {
     assert.equal(result.environment.venvDir, active.dir);
     assert.equal(active.previous.dir, previousDir);
     assert.sameMembers(
-      removed.filter((path) => !path.startsWith("/tmp/aidea-cmd-")),
+      removed.filter((path) => path.startsWith(profile + "/")),
       [stale],
+    );
+  });
+
+  it("runs the packaged layout probe during installation and forced runtime checks", async function () {
+    installSucceeds = true;
+    const { environment } = await installOrUpdate(() => undefined);
+    if (environment.status !== "ready")
+      assert.fail("Installation did not return a ready environment");
+    const inspection = await inspect(true);
+    assert.equal(inspection.action, "current");
+    assert.equal(inspection.installedRevision, BUNDLED_ENV_MANIFEST.revision);
+    assert.equal(inspection.environment.venvDir, environment.venvDir);
+    assert.lengthOf(probeDirs, 2);
+    assert.deepEqual(
+      layoutChecks,
+      probeDirs.map((dir) => ({
+        python: environment.pythonBin,
+        path: dir + "/aidea_verify_layout.py",
+      })),
+    );
+    for (const dir of probeDirs) assert.include(removed, dir);
+  });
+
+  it("cleans up a failed layout check before activating the staged environment", async function () {
+    installSucceeds = true;
+    probeFails = true;
+    let message = "";
+    try {
+      await installOrUpdate(() => undefined);
+    } catch (err) {
+      message = String(err);
+    }
+    assert.include(message, "exit code 1");
+    assert.lengthOf(probeDirs, 1);
+    assert.include(removed, probeDirs[0]);
+    assert.isUndefined(
+      prefs.get("extensions.zotero.aidea.translate.envActiveV2"),
+    );
+    assert.isTrue(
+      removed.some((path) =>
+        path.startsWith("/tmp/aidea-test-profile/aidea-translate-env-v2-r"),
+      ),
     );
   });
 
@@ -238,22 +379,18 @@ describe("translation environment updater", function () {
     const result = await installOrUpdate((step) => steps.push(step));
     assert.equal(result.environment.status, "ready");
     assert.include(steps, "retry");
-    const syncs = scripts.filter((script) => script.includes("'sync'"));
     assert.lengthOf(syncs, 2);
-    assert.notInclude(syncs[0], "UV_DEFAULT_INDEX");
-    assert.include(syncs[1], "UV_DEFAULT_INDEX='https://");
-    assert.isTrue(
-      syncs.every((script) => script.includes("'--require-hashes'")),
-    );
+    assert.isEmpty(syncs[0].mirror);
+    assert.match(syncs[1].mirror, /^https:\/\//);
+    assert.isTrue(syncs.every(({ hashes }) => hashes));
   });
 
   it("starts with the mirror for a Simplified Chinese Zotero", async function () {
     (globalThis as any).Zotero.locale = "zh-CN";
     installSucceeds = true;
     await installOrUpdate(() => undefined);
-    const syncs = scripts.filter((script) => script.includes("'sync'"));
     assert.lengthOf(syncs, 1);
-    assert.include(syncs[0], "UV_PYTHON_INSTALL_MIRROR=");
+    assert.isTrue(syncs[0].pythonMirror);
   });
 
   it("does not fall back when the download source is set explicitly", async function () {
@@ -270,14 +407,11 @@ describe("translation environment updater", function () {
       failed = true;
     }
     assert.isTrue(failed);
-    assert.lengthOf(
-      scripts.filter((script) => script.includes("'sync'")),
-      1,
-    );
+    assert.lengthOf(syncs, 1);
   });
 
   it("refuses an unsupported system before downloading anything", async function () {
-    probeOutput = "x86_64\n21.6.0\n";
+    probeOutput = isWindows ? "x86" : "x86_64\n21.6.0\n";
     installSucceeds = true;
     let message = "";
     try {
@@ -285,8 +419,8 @@ describe("translation environment updater", function () {
     } catch (err) {
       message = String(err);
     }
-    assert.include(message, "macOS 13");
-    assert.isFalse(scripts.some((script) => script.includes("'venv'")));
+    assert.include(message, isWindows ? "64-bit" : "macOS 13");
+    assert.isFalse(createdVenv);
   });
 
   it("does not reinstall an already healthy current environment", async function () {
@@ -297,8 +431,8 @@ describe("translation environment updater", function () {
       sha256: BUNDLED_ENV_MANIFEST.requirementsSha256,
     });
     prefs.set(key, current);
-    files.set(`${oldDir}/bin/python`, "");
-    files.set(`${oldDir}/bin/pdf2zh_next`, "");
+    files.set(`${oldDir}/${pyRelativePath}`, "");
+    files.set(`${oldDir}/${cliRelativePath}`, "");
     files.set(`${oldDir}/requirements.lock`, BUNDLED_ENV_REQUIREMENTS);
     const result = await installOrUpdate(() => undefined);
     assert.equal(result.action, "current");
@@ -346,8 +480,8 @@ describe("translation environment updater", function () {
         sha256: BUNDLED_ENV_MANIFEST.requirementsSha256,
       }),
     );
-    files.set(`${oldDir}/bin/python`, "");
-    files.set(`${oldDir}/bin/pdf2zh_next`, "");
+    files.set(`${oldDir}/${pyRelativePath}`, "");
+    files.set(`${oldDir}/${cliRelativePath}`, "");
     files.set(`${oldDir}/requirements.lock`, BUNDLED_ENV_REQUIREMENTS);
     const result = await installOrUpdate(() => undefined);
     assert.equal(result.action, "current");

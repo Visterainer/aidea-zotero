@@ -581,24 +581,62 @@ export async function ensureUvBinary(): Promise<string> {
   return uvPath;
 }
 
-/**
- * Spawn a process and wait for it to complete.
- * Throws on non-zero exit code.
- *
- * Writes a temp script and executes via the system shell:
- *   - Windows: .bat → cmd.exe /c
- *   - Unix:    .sh  → /bin/sh
- * This avoids all nsIProcess issues with python.exe, conda.bat, etc.
- * stderr is captured to a temp log file for diagnostics.
- *
- * @returns The stderr output (may be empty). Returned even on success so
- *          callers can surface pip warnings etc. to the user.
- */
+async function drainCommandPipe(
+  pipe: { read(): Promise<ArrayBuffer> },
+  capture: boolean,
+): Promise<string> {
+  const decoder = capture ? new TextDecoder() : null;
+  let output = "";
+  for (;;) {
+    const chunk = await pipe.read();
+    if (!chunk.byteLength) break;
+    if (decoder) output += decoder.decode(chunk, { stream: true });
+  }
+  return (output + (decoder?.decode() || "")).trim();
+}
+
+/** Run a native executable with a Unicode argument vector on Windows. */
+async function runWindowsCommand(
+  command: string,
+  args: string[],
+  env?: Record<string, string>,
+): Promise<string> {
+  const { Subprocess } = ChromeUtils.importESModule(
+    "resource://gre/modules/Subprocess.sys.mjs",
+  );
+  const child = await Subprocess.call({
+    command,
+    arguments: args,
+    environment: env,
+    environmentAppend: true,
+    stderr: "pipe",
+  });
+  // Both pipes must be drained while the program runs; uv and the engine CLI
+  // can produce more output than fits in either OS pipe buffer.
+  const [{ exitCode }, stderr] = await Promise.all([
+    child.wait(),
+    drainCommandPipe(child.stderr, true),
+    drainCommandPipe(child.stdout, false),
+    child.stdin.close(),
+  ]).catch(async (err) => {
+    await child.kill(0).catch(() => undefined);
+    throw err;
+  });
+  if (exitCode !== 0) {
+    throw new Error(
+      `${command} failed (exit code ${exitCode})${stderr ? `\n${stderr}` : ""}`,
+    );
+  }
+  return stderr;
+}
+
+/** Wait for the command, returning stderr or throwing with its exit status. */
 export async function runCmd(
   exe: string,
   args: string[],
   env?: Record<string, string>,
 ): Promise<string> {
+  if (IS_WIN) return runWindowsCommand(exe, args, env);
   const tempDir = getTempDirOrThrow();
   const commandId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   const logFile = PathUtils.join(tempDir, `aidea-cmd-${commandId}.log`);
@@ -608,31 +646,14 @@ export async function runCmd(
     /* ignore stale log */
   }
   const quotePosix = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-  const quoteBatch = (s: string) =>
-    `"${s.replace(/%/g, "%%").replace(/"/g, '""')}"`;
-  const quotedArgs = args.map((a) => (IS_WIN ? quoteBatch(a) : quotePosix(a)));
-  const cmdLine = `${IS_WIN ? quoteBatch(exe) : quotePosix(exe)} ${quotedArgs.join(" ")}`;
-  const scriptPath = PathUtils.join(
-    tempDir,
-    `aidea-cmd-${commandId}.${IS_WIN ? "bat" : "sh"}`,
-  );
+  const cmdLine = [exe, ...args].map(quotePosix).join(" ");
+  const scriptPath = PathUtils.join(tempDir, `aidea-cmd-${commandId}.sh`);
 
   try {
-    if (IS_WIN) {
-      // cmd.exe parses the script in the OEM code page unless told otherwise,
-      // which corrupts non-ASCII paths (e.g. C:\Users\张三).
-      const script = `@echo off\r\nchcp 65001 >nul\r\n${buildEnvLines(env, true)}${cmdLine} 2>${quoteBatch(logFile)}\r\nexit /b %ERRORLEVEL%\r\n`;
-      await IOUtils.writeUTF8(scriptPath, script);
-      await _runNsIProcess(`${getWindowsSystemRoot()}\\System32\\cmd.exe`, [
-        "/c",
-        scriptPath,
-      ]);
-    } else {
-      const script = `#!/bin/sh\n${buildEnvLines(env, false)}${cmdLine} 2>${quotePosix(logFile)}\n`;
-      await IOUtils.writeUTF8(scriptPath, script);
-      await _runNsIProcess("/bin/chmod", ["+x", scriptPath]);
-      await _runNsIProcess("/bin/sh", [scriptPath]);
-    }
+    const script = `#!/bin/sh\n${buildEnvLines(env)}${cmdLine} 2>${quotePosix(logFile)}\n`;
+    await IOUtils.writeUTF8(scriptPath, script);
+    await _runNsIProcess("/bin/chmod", ["+x", scriptPath]);
+    await _runNsIProcess("/bin/sh", [scriptPath]);
     // Success — return stderr content for informational purposes
     return await readCommandLog(logFile);
   } catch (err) {
@@ -655,17 +676,13 @@ export async function runCmd(
 }
 
 /** Script lines that set environment variables for the command that follows. */
-export function buildEnvLines(
-  env: Record<string, string> | undefined,
-  isWin: boolean,
-): string {
+export function buildEnvLines(env: Record<string, string> | undefined): string {
   let out = "";
   for (const [name, value] of Object.entries(env || {})) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
-    // Values are plain tokens (numbers, URLs); reject anything a shell or
-    // cmd.exe would interpret rather than trying to quote it.
+    // The POSIX wrapper accepts only the plain tokens used by uv.
     if (!/^[A-Za-z0-9_.:/@+=,-]*$/.test(value)) continue;
-    out += isWin ? `set "${name}=${value}"\r\n` : `export ${name}='${value}'\n`;
+    out += `export ${name}='${value}'\n`;
   }
   return out;
 }
@@ -673,7 +690,7 @@ export function buildEnvLines(
 function getTempDirOrThrow(): string {
   const tempDir = String(PathUtils.tempDir || "").trim();
   if (tempDir) return tempDir;
-  const envTemp = getEnvVar(IS_WIN ? "TEMP" : "TMPDIR") || getEnvVar("TMP");
+  const envTemp = getEnvVar("TMPDIR") || getEnvVar("TMP");
   if (envTemp) return envTemp;
   throw new Error(
     "Cannot resolve temporary directory (PathUtils.tempDir is empty)",
@@ -689,10 +706,7 @@ async function readCommandLog(path: string): Promise<string> {
   }
 }
 
-/**
- * Low-level nsIProcess wrapper — only used for shell executables (cmd.exe, /bin/sh).
- * On Windows, uses startHidden to suppress terminal window pop-ups.
- */
+/** Run the POSIX shell wrapper. */
 function _runNsIProcess(exe: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
@@ -704,20 +718,6 @@ function _runNsIProcess(exe: string, args: string[]): Promise<void> {
         "@mozilla.org/process/util;1"
       ].createInstance((Components.interfaces as any).nsIProcess);
       proc.init(file);
-
-      // Suppress terminal window on Windows
-      if (IS_WIN) {
-        try {
-          proc.startHidden = true;
-        } catch {
-          /* older Gecko may not support */
-        }
-        try {
-          proc.noShell = true;
-        } catch {
-          /* best effort */
-        }
-      }
 
       const observer = {
         observe(_subject: unknown, topic: string) {

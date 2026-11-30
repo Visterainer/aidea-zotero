@@ -42,19 +42,26 @@ const MAX_LOCK_BYTES = MAX_TRANSLATION_LOCK_BYTES;
 const LAST_REMOTE_ATTEMPT_PREF = `${config.prefsPrefix}.translate.envLastRemoteAttemptV2`;
 /** "auto" (default), "official" or "mirror". */
 const DOWNLOAD_SOURCE_PREF = `${config.prefsPrefix}.translate.envDownloadSource`;
-const VERIFY_RUST_LAYOUT = `
-from babeldoc.rust_translation_service import RustTranslatorService
-import pymupdf as pdf
-from unicodedata import normalize
-with pdf.open() as doc:
-    page = doc.new_page(width=180, height=72)
-    sample = "روش پژوهش"
-    spare, _ = page.insert_htmlbox(page.rect, f'<p dir="rtl" lang="fa">{sample}</p>')
-    glyphs = [char for span in page.get_texttrace() for char in span["chars"]]
-    expected = "".join(c for c in sample if not c.isspace())
-    actual = normalize("NFKC", "".join(chr(char[0]) for char in glyphs if not chr(char[0]).isspace()))
-    assert spare >= 0 and actual == expected and glyphs[0][2][0] > glyphs[2][2][0], "Persian layout probe failed"
-`;
+// Use a real UTF-8 script file: cmd.exe treats physical newlines in batch
+// arguments as commands, even inside quotes. Checks can run concurrently.
+async function verifyRustLayout(pythonBin: string): Promise<void> {
+  const name = "aidea_verify_layout.py";
+  const source = await Zotero.File.getResourceAsync(
+    rootURI + "scripts/" + name,
+  );
+  const dir = await IOUtils.createUniqueDirectory(
+    PathUtils.tempDir,
+    "aidea-layout",
+    0o700,
+  );
+  try {
+    const script = PathUtils.join(dir, name);
+    await IOUtils.writeUTF8(script, source);
+    await runCmd(pythonBin, ["-I", script]);
+  } finally {
+    await IOUtils.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+}
 
 function getDownloadSources(): TranslationDownloadSource[] {
   let preference = "";
@@ -272,7 +279,7 @@ export async function verifyTranslationEnvironmentRuntime(
       selected &&
       baseName(selected.dir).startsWith("aidea-translate-env-v2-")
     ) {
-      await runCmd(env.pythonBin, ["-c", VERIFY_RUST_LAYOUT]);
+      await verifyRustLayout(env.pythonBin);
     }
     verifiedRuntime.set(env.venvDir, Date.now());
     return { ok: true };
@@ -475,7 +482,7 @@ async function installWithCatalog(
     await verifyLockedPackages(pythonBin, lockPath);
     await runCmd(pythonBin, ["-c", verifyCode]);
     await runCmd(pdf2zhBin, ["--help"]);
-    await runCmd(pythonBin, ["-c", VERIFY_RUST_LAYOUT]);
+    await verifyRustLayout(pythonBin);
     if (
       !(await IOUtils.exists(pythonBin)) ||
       !(await IOUtils.exists(pdf2zhBin))

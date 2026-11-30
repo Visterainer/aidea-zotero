@@ -129,7 +129,7 @@ describe("environment setup across platforms", function () {
       );
     });
 
-    it("writes environment lines for each shell and drops unsafe values", function () {
+    it("writes environment lines for the POSIX shell and drops unsafe values", function () {
       const env = {
         UV_HTTP_TIMEOUT: "120",
         UV_DEFAULT_INDEX: "https://mirror.example/simple",
@@ -138,16 +138,89 @@ describe("environment setup across platforms", function () {
         QUOTE: "a'b",
       };
       assert.equal(
-        envManager.buildEnvLines(env, false),
+        envManager.buildEnvLines(env),
         "export UV_HTTP_TIMEOUT='120'\n" +
           "export UV_DEFAULT_INDEX='https://mirror.example/simple'\n",
       );
-      assert.equal(
-        envManager.buildEnvLines(env, true),
-        'set "UV_HTTP_TIMEOUT=120"\r\n' +
-          'set "UV_DEFAULT_INDEX=https://mirror.example/simple"\r\n',
-      );
-      assert.equal(envManager.buildEnvLines(undefined, false), "");
+      assert.equal(envManager.buildEnvLines(undefined), "");
+    });
+
+    it("passes Unicode paths and multiline arguments literally and reports native Windows exit status", async function () {
+      const globals = globalThis as any;
+      const savedZotero = globals.Zotero;
+      const savedChromeUtils = globals.ChromeUtils;
+      const command = String.raw`C:\Users\张 三\Scripts\python.exe`;
+      const args = ["-c", "print('سلام')\nprint('100% & ready')"];
+      const environment = { UV_DEFAULT_INDEX: "https://example.org/simple" };
+      const stderr = new TextEncoder().encode("校验完成");
+      let exitCode = 0;
+      let stdinClosed = 0;
+      let reads = 0;
+      function pipe(chunks: Uint8Array[]) {
+        return {
+          read: async () => {
+            reads++;
+            return chunks.shift() || new Uint8Array();
+          },
+        };
+      }
+      try {
+        globals.Zotero = { isWin: true };
+        globals.ChromeUtils = {
+          importESModule: (name: string) => {
+            assert.equal(name, "resource://gre/modules/Subprocess.sys.mjs");
+            return {
+              Subprocess: {
+                call: async (options: Record<string, unknown>) => {
+                  assert.deepEqual(options, {
+                    command,
+                    arguments: args,
+                    environment,
+                    environmentAppend: true,
+                    stderr: "pipe",
+                  });
+                  return {
+                    stdin: {
+                      close: async () => {
+                        stdinClosed++;
+                      },
+                    },
+                    stdout: pipe([new Uint8Array([42])]),
+                    // Split inside a UTF-8 character to exercise streaming decoding.
+                    stderr: pipe([stderr.slice(0, 2), stderr.slice(2)]),
+                    wait: async () => ({ exitCode }),
+                  };
+                },
+              },
+            };
+          },
+        };
+        // Platform detection runs at module load, so use a fresh instance on POSIX hosts.
+        const url = new URL(
+          "../src/modules/pdfTranslator/envManager.ts?windows-runner",
+          import.meta.url,
+        );
+        const windows: EnvManagerModule = await import(url.href);
+        assert.equal(
+          await windows.runCmd(command, args, environment),
+          "校验完成",
+        );
+        assert.equal(reads, 5);
+        assert.equal(stdinClosed, 1);
+        exitCode = 123;
+        let error = "";
+        try {
+          await windows.runCmd(command, args, environment);
+        } catch (err) {
+          error = String(err);
+        }
+        assert.include(error, command);
+        assert.include(error, "exit code 123");
+        assert.include(error, "校验完成");
+      } finally {
+        globals.ChromeUtils = savedChromeUtils;
+        globals.Zotero = savedZotero;
+      }
     });
 
     it("bootstraps uv with a script that fails when the download fails", function () {
