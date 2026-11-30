@@ -1,13 +1,11 @@
-## 联网搜索与来源卡片
+## Windows PDF 翻译环境修复
 
-- 在聊天工具栏选择「自动（学术 + 全网）」或「仅学术 + 百科」。联网搜索默认关闭。自动模式支持原生网页搜索，学术模式可检索 OpenAlex、arXiv、Crossref 和维基百科。两种模式都可使用现有模型连接，无需另配搜索密钥。
-- 点击回答中的引用可打开原始来源。有摘要的卡片支持预览，多条来源可以展开。重新打开对话或导出再导入后，来源链接仍可用。
-- 联网查询使用你输入的问题。本地添加的文献摘录和附件不会被拼入发给搜索服务的查询。可选搜索服务的密钥按服务分别保存。
-- 在 Zotero 的「工具 → 插件」中检查更新，或从本页下载 `AIdea-4.1.0.xpi`，选择「从文件安装插件」，安装后重启 Zotero。
+- 修复了在 Windows 上安装或更新 r3 翻译环境时，依赖安装完成后最终验证失败的问题。插件现在直接启动验证进程，并保留路径和参数中的 Unicode 字符。
+- 如果之前遇到此问题，请将 AIdea 更新到 v4.1.1，重启 Zotero，再到「翻译」标签页点击「安装/更新翻译环境」。
+- 在 Zotero 的「工具 → 插件」中检查更新，或从本页下载 `AIdea-4.1.1.xpi`，选择「从文件安装插件」。
 
-## Web search and source cards
+## Windows PDF translation environment fix
 
-- Choose **Auto (Academic + Web)** or **Academic + Wiki only** in the chat toolbar. Web search is off by default. Auto supports native web search. Academic mode searches OpenAlex, arXiv, Crossref, and Wikipedia. Both modes work with your existing model connection without a separate search key.
-- Follow an inline citation to its source, preview available summaries, or expand the list of cards. Source links are preserved when you reopen, export, or import a conversation.
-- Search queries use the question you type. Attached files and local excerpts are kept out of queries sent to search services. Optional search providers each use their own API key.
-- In Zotero, check for updates under **Tools → Plugins**, or download `AIdea-4.1.0.xpi` and use **Install Plugin From File**. Restart Zotero after installing.
+- Fixed a failure during the final validation step after installing the r3 translation dependencies on Windows. AIdea now launches the validation process directly and preserves Unicode characters in paths and arguments.
+- If you encountered this issue, update AIdea to v4.1.1, restart Zotero, then open **Translate** and select **Install/Update Translation Environment**.
+- Check for updates under **Tools → Plugins** in Zotero, or download `AIdea-4.1.1.xpi` from this release and choose **Install Plugin From File**.

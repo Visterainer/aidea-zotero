@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · [Deutsch](./de.md) · [Español](./es.md) · [Русский](./ru.md) · [Português](./pt.md) · **العربية** · [हिन्दी](./hi.md)
 
-لإصدار AIdea 4.1.0 مع Zotero من 7 إلى 10. اربط نموذجًا، واختبر إجابته عن القسم 3.2.1 من بحث _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_، ثم أنشئ ملف PDF بالإنجليزية والصينية. عناوين الاتصال الواردة أمثلة توضيحية.
+لإصدار AIdea 4.1.1 مع Zotero من 7 إلى 10. اربط نموذجًا، واختبر إجابته عن القسم 3.2.1 من بحث _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_، ثم أنشئ ملف PDF بالإنجليزية والصينية. عناوين الاتصال الواردة أمثلة توضيحية.
 
 ## المحتويات
 

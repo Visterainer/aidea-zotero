@@ -2,7 +2,7 @@
 
 [简体中文](./zh-CN.md) · [繁體中文](./zh-TW.md) · [English](./en.md) · [日本語](./ja.md) · [한국어](./ko.md) · [Français](./fr.md) · [Deutsch](./de.md) · **Español** · [Русский](./ru.md) · [Português](./pt.md) · [العربية](./ar.md) · [हिन्दी](./hi.md)
 
-Para AIdea 4.1.0 en Zotero 7–10. Conecta un modelo, prueba una pregunta sobre el apartado 3.2.1 de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ y genera un PDF bilingüe en inglés y chino. Las direcciones de ejemplo son ilustrativas.
+Para AIdea 4.1.1 en Zotero 7–10. Conecta un modelo, prueba una pregunta sobre el apartado 3.2.1 de _[Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1)_ y genera un PDF bilingüe en inglés y chino. Las direcciones de ejemplo son ilustrativas.
 
 ## Índice
 

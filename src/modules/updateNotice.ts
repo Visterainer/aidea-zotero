@@ -4,7 +4,7 @@ import { getPanelLang, type PanelLang } from "./contextPanel/i18n";
 import { getUiLanguageOption } from "./contextPanel/languages";
 import { applyCurrentThemeToRoot } from "./contextPanel/theme";
 
-export const NOTICE_ID = "v4.1.0-web-search-v1";
+export const NOTICE_ID = "v4.1.1-windows-translation-v1";
 const NOTICE_PREF = `${config.prefsPrefix}.updateNoticeSeen`;
 
 type UpdateNoticeCopy = {
@@ -1263,25 +1263,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
   {
     "en-US": {
       eyebrow: "Update",
-      title: "AIdea v4.1.0 · Web Access & Link Cards",
-      lead: "Web search is off by default. Choose a search mode in the chat toolbar to look up sources.",
+      title: "AIdea v4.1.1 · PDF translation on Windows",
+      lead: "Updating the PDF translation environment could fail during the final check on Windows. This release fixes that check.",
       alsoLabel: "This update includes",
       alsoItems: [
         {
-          label: "Auto (Academic + Web)",
-          text: "Zero-config academic & web search (OpenAlex, arXiv, Crossref, Wiki, Web / native search)",
-        },
-        {
-          label: "Academic + Wiki only",
-          text: "Search OpenAlex, arXiv, Crossref, and Wikipedia only",
-        },
-        {
-          label: "Show link preview cards (Feishu-style)",
-          text: "Render pasted URLs, standalone links, and web search citations as compact preview cards.",
-        },
-        {
-          label: "Read pasted URLs when Web Access is enabled",
-          text: "Fetch clean page text or paper metadata for URLs included in your prompt.",
+          label: "Retry setup",
+          text: "Open the Translate tab and select Install/Update Translation Environment.",
         },
       ],
       note: "Restart Zotero after updating.",
@@ -1292,25 +1280,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "zh-CN": {
       eyebrow: "更新提示",
-      title: "AIdea v4.1.0 · 联网搜索与链接卡片",
-      lead: "联网搜索默认关闭。在聊天工具栏选择搜索模式，即可查找并引用公开来源。",
+      title: "AIdea v4.1.1 · Windows PDF 翻译",
+      lead: "修复了 Windows 上安装或更新 PDF 翻译环境时，最后一步验证可能失败的问题。",
       alsoLabel: "本次更新",
       alsoItems: [
         {
-          label: "自动（学术 + 全网）",
-          text: "免配置自动兼顾学术与全网（OpenAlex、arXiv、Crossref、维基百科、全网/原生搜索）",
-        },
-        {
-          label: "仅学术 + 百科",
-          text: "仅检索 OpenAlex、arXiv、Crossref 与维基百科",
-        },
-        {
-          label: "开启类飞书链接卡片视图",
-          text: "将聊天中粘贴的链接、独立链接与联网参考来源自动渲染为紧凑预览卡片（支持飞书等登录页优雅降级）。",
-        },
-        {
-          label: "开启联网时自动读取消息中的公开链接正文",
-          text: "关闭联网时仅抓轻量标题用于展示卡片；开启联网时同时提取正文或学术元数据喂给模型。",
+          label: "重新验证",
+          text: "打开「翻译」标签页，点击「安装/更新翻译环境」。",
         },
       ],
       note: "更新后请重启 Zotero。",
@@ -1321,25 +1297,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "zh-TW": {
       eyebrow: "更新提示",
-      title: "AIdea v4.1.0 · 聯網搜尋與連結卡片",
-      lead: "聯網搜尋預設關閉。在聊天工具列選擇搜尋模式，即可查找並引用公開來源。",
+      title: "AIdea v4.1.1 · Windows PDF 翻譯",
+      lead: "修正了在 Windows 上安裝或更新 PDF 翻譯環境時，最後一步驗證可能失敗的問題。",
       alsoLabel: "本次更新",
       alsoItems: [
         {
-          label: "自動（學術 + 全網）",
-          text: "免設定自動兼顧學術與全網（OpenAlex、arXiv、Crossref、維基百科、全網/原生搜尋）",
-        },
-        {
-          label: "僅學術 + 百科",
-          text: "僅檢索 OpenAlex、arXiv、Crossref 與維基百科",
-        },
-        {
-          label: "開啟類飛書連結卡片檢視",
-          text: "將聊天中貼上的連結、獨立連結與聯網來源自動轉為精簡預覽卡片。",
-        },
-        {
-          label: "開啟聯網時自動讀取訊息中的公開連結內文",
-          text: "關閉聯網時僅抓取輕量標題顯示卡片；開啟聯網時一併擷取內文供模型參考。",
+          label: "重新驗證",
+          text: "開啟「翻譯」分頁，點選「安裝/更新翻譯環境」。",
         },
       ],
       note: "更新後請重新啟動 Zotero。",
@@ -1350,25 +1314,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ja-JP": {
       eyebrow: "更新のお知らせ",
-      title: "AIdea v4.1.0 · Web検索とリンクカード",
-      lead: "Web 検索は初期設定ではオフです。チャットのツールバーで検索モードを選んでください。",
+      title: "AIdea v4.1.1 · Windows での PDF 翻訳",
+      lead: "Windows で PDF 翻訳環境をインストールまたは更新すると、最後の検証で失敗することがある問題を修正しました。",
       alsoLabel: "今回の更新",
       alsoItems: [
         {
-          label: "自動（学術 + Web）",
-          text: "設定不要で学術・Web検索を自動併用（OpenAlex、arXiv、Crossref、Wikipedia 等）",
-        },
-        {
-          label: "学術 + Wiki のみ",
-          text: "OpenAlex、arXiv、Crossref、Wikipedia のみ検索",
-        },
-        {
-          label: "リンクプレビューカードを表示",
-          text: "貼り付けたURLや検索ソースをコンパクトなカードとして表示します。",
-        },
-        {
-          label: "Web検索オン時に貼り付けたURL本文を読み取る",
-          text: "Web検索オフ時はカード用タイトルのみ取得します。",
+          label: "設定を再試行",
+          text: "翻訳タブを開き、翻訳環境のインストール・更新を選択してください。",
         },
       ],
       note: "更新後は Zotero を再起動してください。",
@@ -1379,25 +1331,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ko-KR": {
       eyebrow: "업데이트 안내",
-      title: "AIdea v4.1.0 · 웹 검색 및 링크 카드",
-      lead: "웹 검색은 기본적으로 꺼져 있습니다. 채팅 도구 모음에서 검색 모드를 선택하세요.",
+      title: "AIdea v4.1.1 · Windows PDF 번역",
+      lead: "Windows에서 PDF 번역 환경을 설치하거나 업데이트할 때 마지막 검증 단계가 실패하던 문제를 수정했습니다.",
       alsoLabel: "이번 업데이트",
       alsoItems: [
         {
-          label: "자동 (학술 + 웹)",
-          text: "별도 설정 없이 학술 및 웹 검색 자동 활용 (OpenAlex, arXiv, Crossref, 위키 등)",
-        },
-        {
-          label: "학술 + 위키만",
-          text: "OpenAlex, arXiv, Crossref, 위키백과만 검색",
-        },
-        {
-          label: "링크 미리보기 카드 표시",
-          text: "붙여넣은 URL과 검색 출처를 깔끔한 카드로 표시합니다.",
-        },
-        {
-          label: "웹 검색 활성화 시 붙여넣은 URL 본문 읽기",
-          text: "웹 검색이 꺼져 있을 때는 카드용 제목만 가볍게 가져옵니다.",
+          label: "설치 다시 시도",
+          text: "번역 탭을 열고 번역 환경 설치/업데이트를 선택하세요.",
         },
       ],
       note: "업데이트 후 Zotero를 다시 시작하세요.",
@@ -1408,25 +1348,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "fr-FR": {
       eyebrow: "Mise à jour",
-      title: "AIdea v4.1.0 · Accès Web et cartes de liens",
-      lead: "La recherche en ligne est désactivée par défaut. Choisissez un mode dans la barre d’outils de la discussion.",
+      title: "AIdea v4.1.1 · Traduction de PDF sous Windows",
+      lead: "La vérification finale pouvait échouer lors de l’installation ou de la mise à jour de l’environnement de traduction de PDF sous Windows. Ce problème est corrigé.",
       alsoLabel: "Cette mise à jour comprend",
       alsoItems: [
         {
-          label: "Auto (Académique + Web)",
-          text: "Recherche académique et Web sans configuration (OpenAlex, arXiv, Crossref, Wiki, Web)",
-        },
-        {
-          label: "Académique + Wiki",
-          text: "Rechercher uniquement sur OpenAlex, arXiv, Crossref et Wikipédia",
-        },
-        {
-          label: "Afficher les cartes d'aperçu des liens",
-          text: "Affiche les URL collées et les sources Web sous forme de cartes compactes.",
-        },
-        {
-          label: "Lire le contenu des URL collées si l'accès Web est actif",
-          text: "Lorsque l'accès Web est désactivé, seuls les titres des cartes sont récupérés.",
+          label: "Relancer la configuration",
+          text: "Ouvrez l’onglet de traduction et lancez l’installation ou la mise à jour de l’environnement.",
         },
       ],
       note: "Redémarrez Zotero après la mise à jour.",
@@ -1437,25 +1365,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "de-DE": {
       eyebrow: "Update",
-      title: "AIdea v4.1.0 · Webzugriff & Link-Karten",
-      lead: "Die Websuche ist standardmäßig ausgeschaltet. Wählen Sie in der Chat-Symbolleiste einen Suchmodus.",
+      title: "AIdea v4.1.1 · PDF-Übersetzung unter Windows",
+      lead: "Bei der Installation oder Aktualisierung der PDF-Übersetzungsumgebung unter Windows konnte die abschließende Prüfung fehlschlagen. Dieser Fehler wurde behoben.",
       alsoLabel: "Dieses Update enthält",
       alsoItems: [
         {
-          label: "Auto (Wissenschaft + Web)",
-          text: "Konfigurationsfreie Wissenschafts- und Websuche (OpenAlex, arXiv, Crossref, Wiki, Web)",
-        },
-        {
-          label: "Nur Wissenschaft + Wiki",
-          text: "Nur in OpenAlex, arXiv, Crossref und Wikipedia suchen",
-        },
-        {
-          label: "Link-Vorschaukarten anzeigen",
-          text: "Stellt eingefügte URLs und Webquellen als kompakte Karten dar.",
-        },
-        {
-          label: "Eingefügte URLs bei aktiviertem Webzugriff lesen",
-          text: "Bei deaktiviertem Webzugriff werden nur Titel für Link-Karten geladen.",
+          label: "Einrichtung erneut starten",
+          text: "Öffnen Sie den Übersetzungsreiter und starten Sie die Installation oder Aktualisierung der Übersetzungsumgebung.",
         },
       ],
       note: "Starten Sie Zotero nach dem Update neu.",
@@ -1466,25 +1382,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "es-ES": {
       eyebrow: "Actualización",
-      title: "AIdea v4.1.0 · Acceso Web y tarjetas de enlace",
-      lead: "La búsqueda en línea está desactivada de forma predeterminada. Elige un modo en la barra de herramientas del chat.",
+      title: "AIdea v4.1.1 · Traducción de PDF en Windows",
+      lead: "Se ha corregido un fallo en la comprobación final al instalar o actualizar el entorno de traducción de PDF en Windows.",
       alsoLabel: "Esta actualización incluye",
       alsoItems: [
         {
-          label: "Auto (Académico + Web)",
-          text: "Búsqueda académica y web sin configuración (OpenAlex, arXiv, Crossref, Wiki, Web)",
-        },
-        {
-          label: "Solo Académico + Wiki",
-          text: "Buscar solo en OpenAlex, arXiv, Crossref y Wikipedia",
-        },
-        {
-          label: "Mostrar tarjetas de vista previa de enlaces",
-          text: "Muestra las URL pegadas y fuentes web como tarjetas compactas.",
-        },
-        {
-          label: "Leer URL pegadas cuando el Acceso Web está activo",
-          text: "Con el Acceso Web desactivado solo se obtienen títulos ligeros para tarjetas.",
+          label: "Reintentar la instalación",
+          text: "Abra la pestaña de traducción y seleccione la opción para instalar o actualizar el entorno.",
         },
       ],
       note: "Reinicia Zotero tras actualizar.",
@@ -1495,25 +1399,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ru-RU": {
       eyebrow: "Обновление",
-      title: "AIdea v4.1.0 · Веб-поиск и карточки ссылок",
-      lead: "По умолчанию поиск в интернете выключен. Выберите режим поиска на панели инструментов чата.",
+      title: "AIdea v4.1.1 · Перевод PDF в Windows",
+      lead: "Исправлена ошибка, из-за которой установка или обновление среды перевода PDF в Windows могли завершаться сбоем на этапе проверки.",
       alsoLabel: "В этом обновлении",
       alsoItems: [
         {
-          label: "Авто (Наука + Веб)",
-          text: "Поиск по научным базам и вебу без настройки (OpenAlex, arXiv, Crossref, Вики, Веб)",
-        },
-        {
-          label: "Только наука + Вики",
-          text: "Искать только в OpenAlex, arXiv, Crossref и Википедии",
-        },
-        {
-          label: "Показывать карточки предпросмотра ссылок",
-          text: "Преобразует вставленные ссылки и веб-источники в компактные карточки.",
-        },
-        {
-          label: "Читать текст вставленных ссылок при включённом веб-поиске",
-          text: "При выключенном веб-поиске загружаются только заголовки карточек.",
+          label: "Повторная установка",
+          text: "Откройте вкладку перевода и запустите установку или обновление среды перевода.",
         },
       ],
       note: "После обновления перезапустите Zotero.",
@@ -1524,25 +1416,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "pt-BR": {
       eyebrow: "Atualização",
-      title: "AIdea v4.1.0 · Acesso à Web e cartões de link",
-      lead: "A pesquisa online vem desativada. Selecione um modo de pesquisa na barra de ferramentas da conversa.",
+      title: "AIdea v4.1.1 · Tradução de PDF no Windows",
+      lead: "Corrigimos uma falha na verificação final ao instalar ou atualizar o ambiente de tradução de PDF no Windows.",
       alsoLabel: "Esta atualização inclui",
       alsoItems: [
         {
-          label: "Auto (Acadêmico + Web)",
-          text: "Pesquisa acadêmica e web sem configuração (OpenAlex, arXiv, Crossref, Wiki, Web)",
-        },
-        {
-          label: "Apenas Acadêmico + Wiki",
-          text: "Pesquisar apenas em OpenAlex, arXiv, Crossref e Wikipédia",
-        },
-        {
-          label: "Exibir cartões de prévia de links",
-          text: "Renderiza URLs coladas e fontes da web como cartões compactos.",
-        },
-        {
-          label: "Ler conteúdo de URLs coladas com Acesso à Web ativo",
-          text: "Com Acesso à Web desativado, apenas títulos leves são carregados para os cartões.",
+          label: "Tentar novamente",
+          text: "Abra a aba de tradução e selecione a opção para instalar ou atualizar o ambiente.",
         },
       ],
       note: "Reinicie o Zotero após a atualização.",
@@ -1553,25 +1433,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "fa-IR": {
       eyebrow: "به‌روزرسانی",
-      title: "AIdea v4.1.0 · دسترسی وب و کارت‌های پیوند",
-      lead: "جست‌وجوی وب به‌طور پیش‌فرض خاموش است. یک حالت جست‌وجو را از نوار ابزار گفتگو انتخاب کنید.",
+      title: "AIdea v4.1.1 · ترجمهٔ PDF در ویندوز",
+      lead: "مشکلی که گاهی باعث شکست بررسی نهایی هنگام نصب یا به‌روزرسانی محیط ترجمهٔ PDF در Windows می‌شد، برطرف شد.",
       alsoLabel: "در این نسخه",
       alsoItems: [
         {
-          label: "خودکار (علمی + وب)",
-          text: "جست‌وجوی علمی و وب بدون نیاز به تنظیم (OpenAlex، arXiv، Crossref، ویکی‌پدیا)",
-        },
-        {
-          label: "فقط علمی + ویکی",
-          text: "جست‌وجو فقط در OpenAlex، arXiv، Crossref و ویکی‌پدیا",
-        },
-        {
-          label: "نمایش کارت‌های پیش‌نمایش پیوند",
-          text: "نمایش پیوندهای جای‌گذاری‌شده و منابع وب به‌صورت کارت‌های فشرده.",
-        },
-        {
-          label: "خواندن متن پیوندها هنگام فعال بودن دسترسی وب",
-          text: "وقتی دسترسی وب خاموش است فقط عنوان سبک برای کارت دریافت می‌شود.",
+          label: "تلاش دوباره",
+          text: "زبانهٔ ترجمه را باز کنید و گزینهٔ نصب یا به‌روزرسانی محیط ترجمه را انتخاب کنید.",
         },
       ],
       note: "پس از به‌روزرسانی، Zotero را دوباره راه‌اندازی کنید.",
@@ -1582,25 +1450,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ar-SA": {
       eyebrow: "تحديث",
-      title: "AIdea v4.1.0 · الوصول إلى الويب وبطاقات الروابط",
-      lead: "البحث عبر الإنترنت معطّل افتراضيًا. اختر وضع البحث من شريط أدوات المحادثة.",
+      title: "AIdea v4.1.1 · ترجمة ملفات PDF على Windows",
+      lead: "أُصلح خلل كان يؤدي أحيانًا إلى فشل التحقق النهائي عند تثبيت بيئة ترجمة ملفات PDF أو تحديثها على Windows.",
       alsoLabel: "يتضمن هذا التحديث",
       alsoItems: [
         {
-          label: "تلقائي (أكاديمي + ويب)",
-          text: "بحث أكاديمي وعلى الويب دون إعداد (OpenAlex وarXiv وCrossref وويكيبيديا)",
-        },
-        {
-          label: "أكاديمي + ويكيبيديا فقط",
-          text: "البحث في OpenAlex وarXiv وCrossref وويكيبيديا فقط",
-        },
-        {
-          label: "عرض بطاقات معاينة الروابط",
-          text: "عرض الروابط الملصقة ومصادر الويب كبطاقات معاينة مضغوطة.",
-        },
-        {
-          label: "قراءة محتوى الروابط عند تفعيل البحث عبر الويب",
-          text: "عند إيقاف البحث عبر الويب يتم جلب العناوين الخفيفة للبطاقات فقط.",
+          label: "إعادة المحاولة",
+          text: "افتح علامة تبويب الترجمة واختر تثبيت بيئة الترجمة أو تحديثها.",
         },
       ],
       note: "أعد تشغيل Zotero بعد التحديث.",
@@ -1611,25 +1467,13 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "hi-IN": {
       eyebrow: "अपडेट",
-      title: "AIdea v4.1.0 · वेब एक्सेस और लिंक कार्ड",
-      lead: "वेब खोज डिफ़ॉल्ट रूप से बंद है। चैट के टूलबार में खोज मोड चुनें।",
+      title: "AIdea v4.1.1 · Windows पर PDF अनुवाद",
+      lead: "Windows पर PDF अनुवाद परिवेश को इंस्टॉल या अपडेट करते समय अंतिम जाँच कभी-कभी विफल हो जाती थी। इस समस्या को ठीक कर दिया गया है।",
       alsoLabel: "इस अपडेट में",
       alsoItems: [
         {
-          label: "ऑटो (अकादमिक + वेब)",
-          text: "बिना कॉन्फ़िगरेशन अकादमिक और वेब खोज (OpenAlex, arXiv, Crossref, विकिपीडिया)",
-        },
-        {
-          label: "केवल अकादमिक + विकी",
-          text: "केवल OpenAlex, arXiv, Crossref और विकिपीडिया में खोजें",
-        },
-        {
-          label: "लिंक पूर्वावलोकन कार्ड दिखाएँ",
-          text: "पेस्ट किए गए URL और वेब स्रोतों को कॉम्पैक्ट कार्ड के रूप में दिखाएँ।",
-        },
-        {
-          label: "वेब एक्सेस चालू होने पर पेस्ट किए URL पढ़ें",
-          text: "वेब एक्सेस बंद रहने पर केवल कार्ड शीर्षक लोड किया जाता है।",
+          label: "सेटअप फिर से चलाएँ",
+          text: "अनुवाद टैब खोलें और अनुवाद परिवेश को इंस्टॉल या अपडेट करने का विकल्प चुनें।",
         },
       ],
       note: "अपडेट के बाद Zotero पुनः शुरू करें।",
