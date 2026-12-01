@@ -1,5 +1,6 @@
 import { defineConfig } from "zotero-plugin-scaffold";
-import { readFileSync } from "node:fs";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
 import pkg from "./package.json";
 
 export default defineConfig({
@@ -16,6 +17,15 @@ export default defineConfig({
     "https://github.com/{{owner}}/{{repo}}/releases/download/v{{version}}/{{xpiName}}.xpi",
 
   build: {
+    hooks: {
+      "build:pack": (ctx) => {
+        // On retry scaffold keeps the published XPI. Hash those same bytes
+        // when the builder generates the update feeds immediately after pack.
+        const published = process.env.AIDEA_PUBLISHED_XPI;
+        if (published)
+          copyFileSync(published, join(ctx.dist, `${ctx.xpiName}.xpi`));
+      },
+    },
     assets: ["addon/**/*.*", "!addon/**/__pycache__/**", "!addon/**/*.pyc"],
     define: {
       ...pkg.config,
@@ -55,7 +65,15 @@ export default defineConfig({
   },
 
   release: {
-    changelog: () => readFileSync(".github/release_notes.md", "utf8"),
+    github: {
+      // The workflow prepares the versioned draft before scaffold uploads
+      // assets. If it disappears, stop instead of publishing a default title.
+      releaseNote: () => {
+        throw new Error(
+          "The release workflow must prepare the approved draft first",
+        );
+      },
+    },
   },
 
   // If you need to see a more detailed log, uncomment the following line:
