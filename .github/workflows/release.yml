@@ -1,5 +1,7 @@
 name: Release Plugin
 
+# Commit the approved copy in .github/release_notes.md alongside the version bump:
+# "# vX.Y.Z - English title | 中文标题", a blank line, then the full Markdown body.
 on:
   push:
     tags:
@@ -13,6 +15,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -33,20 +39,18 @@ jobs:
       - name: Install deps
         run: npm ci
 
-      - name: Validate manual release
-        if: github.event_name == 'workflow_dispatch'
+      - name: Validate release tag and approved notes
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          test "$GITHUB_REF" = "refs/heads/master"
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const requested = process.env.RELEASE_VERSION;
-            const actual = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
-            if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(requested) || requested !== actual) {
-              throw new Error("Requested release version must match package.json");
-            }
-          '
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/master
+            tag="v$RELEASE_VERSION"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          node --input-type=module -e 'import { readReleaseNotes } from "./scripts/release-metadata.mjs"; readReleaseNotes(process.argv[1]);' "$tag"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Build
         run: npm run build
@@ -55,15 +59,43 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          # Creating a ref fails if the tag exists; never move a published tag.
-          # GITHUB_TOKEN does not trigger another push workflow for this tag.
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/v$RELEASE_VERSION" -f sha="$GITHUB_SHA"
-          git tag "v$RELEASE_VERSION" "$GITHUB_SHA"
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
+            git tag "$RELEASE_TAG" "$GITHUB_SHA"
+          fi
+
+      - name: Prepare release with approved copy
+        id: metadata
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const { prepareRelease, readReleaseNotes } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/release-metadata.mjs`);
+            const tag = process.env.RELEASE_TAG;
+            return await prepareRelease(github, context.repo, tag, readReleaseNotes(tag));
+
+      - name: Reuse the published XPI when retrying the update feeds
+        if: steps.metadata.outputs.result == 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          xpi="$(node -p 'const p = require("./package.json"); p.config.addonName + "-" + p.version + ".xpi"')"
+          gh release download "$RELEASE_TAG" --pattern "$xpi" --dir "$RUNNER_TEMP"
+          echo "AIDEA_PUBLISHED_XPI=$RUNNER_TEMP/$xpi" >> "$GITHUB_ENV"
 
       - name: Publish release assets
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run release -- --yes
+
+      - name: Verify published title and body
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { verifyRelease, readReleaseNotes } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/release-metadata.mjs`);
+            const tag = process.env.RELEASE_TAG;
+            await verifyRelease(github, context.repo, tag, readReleaseNotes(tag));
