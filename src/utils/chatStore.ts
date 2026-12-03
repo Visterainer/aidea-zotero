@@ -1,5 +1,7 @@
+import type { MentionSnapshot } from "../modules/contextPanel/mentionSources";
 import {
   clearReboundPaperKeys,
+  isGlobalChatKey,
   ensureChatTransferSchema,
   forgetReboundPaperKey,
   reconcileTransferredConversations,
@@ -20,6 +22,7 @@ import type {
   WebSourceRef,
 } from "../modules/webAccess/types";
 import {
+  config,
   GLOBAL_CONVERSATION_KEY_BASE,
   PAPER_CONVERSATION_KEY_BASE,
 } from "../modules/contextPanel/constants";
@@ -32,6 +35,7 @@ import { normalizeModelOutput } from "./modelOutputNormalizer";
 
 export type ContextRefsJson = {
   /** Canonical format-neutral base document reference. */
+  mentions?: MentionSnapshot[];
   baseDocument?: DocumentContextRef;
   /** Legacy PDF reference retained for persisted conversation compatibility. */
   basePdf?: {
@@ -332,6 +336,27 @@ async function initializeChatStore(): Promise<void> {
     if (!paperColumns?.some((c) => c?.name === "is_pinned")) {
       await Zotero.DB.queryAsync(
         `ALTER TABLE ${PAPER_CONVERSATIONS_TABLE} ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`,
+      );
+    }
+    for (const [table, columns] of [
+      [GLOBAL_CONVERSATIONS_TABLE, globalColumns],
+      [PAPER_CONVERSATIONS_TABLE, paperColumns],
+    ] as const) {
+      if (!columns?.some((c) => c.name === "citations_enabled"))
+        await Zotero.DB.queryAsync(
+          `ALTER TABLE ${table} ADD COLUMN citations_enabled INTEGER NOT NULL DEFAULT 1`,
+        );
+      if (!columns?.some((c) => c.name === "title_state"))
+        await Zotero.DB.queryAsync(
+          `ALTER TABLE ${table} ADD COLUMN title_state TEXT`,
+        );
+      // New Chat can reuse a draft created before title generation existed.
+      // Enrol only untouched drafts, before the first send seeds a fallback title.
+      await Zotero.DB.queryAsync(
+        `UPDATE ${table} SET title_state = 'pending'
+         WHERE title_state IS NULL AND COALESCE(TRIM(title), '') = ''
+           AND NOT EXISTS (SELECT 1 FROM ${CHAT_MESSAGES_TABLE} m
+                           WHERE m.conversation_key = ${table}.conversation_key)`,
       );
     }
   });
@@ -1059,6 +1084,56 @@ export async function loadConversation(
   return loadConversationPath(conversationKey, limit);
 }
 
+function activePathIds(treeRows: ChatTreeNodeRow[], rootId: number) {
+  const byId = new Map<number, ChatTreeNodeRow>();
+  for (const row of treeRows) {
+    const id = normalizeTreeId(row.messageId);
+    if (id) byId.set(id, row);
+  }
+  const activeIds: number[] = [];
+  let currentId: number | null = rootId;
+  const visited = new Set<number>();
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    activeIds.push(currentId);
+    const row = byId.get(currentId);
+    const nextId = normalizeTreeId(row?.activeChildMessageId);
+    currentId = nextId && byId.has(nextId) ? nextId : null;
+  }
+
+  return activeIds;
+}
+
+/** Read only the text and speakers from the selected branch, without attachment data. */
+export async function loadActiveChatText(
+  key: number,
+): Promise<{ role: string; text: string }[]> {
+  await ensureTreeStateForConversation(key);
+  const { activeRootId } = await getTreeState(key);
+  if (!activeRootId) return [];
+  const ids = activePathIds(await loadTreeRows(key), activeRootId);
+  const result: { role: string; text: string }[] = [];
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const batch = ids.slice(offset, offset + 500);
+    const rows = await Zotero.DB.queryAsync(
+      `SELECT id,role,text FROM ${CHAT_MESSAGES_TABLE}
+      WHERE conversation_key=? AND id IN (${batch.map(() => "?").join(",")})`,
+      [key, ...batch],
+    );
+    const byId = new Map(
+      (rows || []).map((row) => [
+        Number(row.id),
+        { role: String(row.role), text: String(row.text) },
+      ]),
+    );
+    for (const id of batch) {
+      const row = byId.get(id);
+      if (row) result.push(row);
+    }
+  }
+  return result;
+}
+
 export async function loadConversationPath(
   conversationKey: number,
   limit = 200,
@@ -1072,22 +1147,7 @@ export async function loadConversationPath(
   const state = await getTreeState(normalizedKey);
   if (!state.activeRootId) return [];
 
-  const byId = new Map<number, ChatTreeNodeRow>();
-  for (const row of treeRows) {
-    const id = normalizeTreeId(row.messageId);
-    if (id) byId.set(id, row);
-  }
-  const activeIds: number[] = [];
-  let currentId: number | null = state.activeRootId;
-  const visited = new Set<number>();
-  while (currentId && !visited.has(currentId)) {
-    visited.add(currentId);
-    activeIds.push(currentId);
-    const row = byId.get(currentId);
-    const nextId = normalizeTreeId(row?.activeChildMessageId);
-    currentId = nextId && byId.has(nextId) ? nextId : null;
-  }
-
+  const activeIds = activePathIds(treeRows, state.activeRootId);
   const limitedIds =
     activeIds.length > normalizedLimit
       ? activeIds.slice(-normalizedLimit)
@@ -1632,6 +1692,32 @@ function toGlobalConversationSummary(
   };
 }
 
+export function defaultCitationsEnabled(): boolean {
+  return String(Zotero.Prefs.get(`${config.prefsPrefix}.defaultCitationsEnabled`, true)) !== "false";
+}
+
+function citationModeTable(key: number) {
+  return isGlobalChatKey(key) ? GLOBAL_CONVERSATIONS_TABLE : PAPER_CONVERSATIONS_TABLE;
+}
+
+export async function getConversationCitationsEnabled(key: number): Promise<boolean> {
+  const rows = await Zotero.DB.queryAsync(
+    `SELECT citations_enabled FROM ${citationModeTable(key)} WHERE conversation_key = ?`,
+    [key],
+  ) as { citations_enabled: number }[] | undefined;
+  return rows?.[0]?.citations_enabled !== 0;
+}
+
+export async function setConversationCitationsEnabled(key: number, enabled: boolean): Promise<void> {
+  await Zotero.DB.queryAsync(
+    `UPDATE ${citationModeTable(key)} SET citations_enabled = ? WHERE conversation_key = ?`,
+    [Number(enabled), key],
+  );
+  for (const notify of citationModeListeners) notify(key);
+}
+
+export const citationModeListeners = new Set<(conversationKey: number) => void>();
+
 export async function createGlobalConversation(
   libraryID: number,
 ): Promise<number> {
@@ -1653,9 +1739,9 @@ export async function createGlobalConversation(
       : GLOBAL_CONVERSATION_KEY_BASE;
     await Zotero.DB.queryAsync(
       `INSERT INTO ${GLOBAL_CONVERSATIONS_TABLE}
-        (conversation_key, library_id, created_at, title)
-       VALUES (?, ?, ?, NULL)`,
-      [nextConversationKey, normalizedLibraryID, createdAt],
+        (conversation_key, library_id, created_at, title, title_state, citations_enabled)
+       VALUES (?, ?, ?, NULL, 'pending', ?)`,
+      [nextConversationKey, normalizedLibraryID, createdAt, Number(defaultCitationsEnabled())],
     );
     return nextConversationKey;
   });
@@ -2010,9 +2096,9 @@ export async function createPaperConversation(
       : PAPER_CONVERSATION_KEY_BASE;
     await Zotero.DB.queryAsync(
       `INSERT INTO ${PAPER_CONVERSATIONS_TABLE}
-        (conversation_key, parent_item_id, created_at, title)
-       VALUES (?, ?, ?, NULL)`,
-      [nextKey, normalizedParent, createdAt],
+        (conversation_key, parent_item_id, created_at, title, title_state, citations_enabled)
+       VALUES (?, ?, ?, NULL, 'pending', ?)`,
+      [nextKey, normalizedParent, createdAt, Number(defaultCitationsEnabled())],
     );
     return nextKey;
   });
@@ -2174,6 +2260,39 @@ export async function getPaperConversationUserTurnCount(
 // Rename (force-overwrite title regardless of existing value)
 // =============================================================================
 
+/** Claim the one title request before calling the model, including for reused drafts. */
+export async function generateConversationTitleOnce(
+  key: number,
+  assistantId: number,
+  generate: () => Promise<string>,
+): Promise<boolean> {
+  const table = isGlobalChatKey(key)
+    ? GLOBAL_CONVERSATIONS_TABLE
+    : PAPER_CONVERSATIONS_TABLE;
+  const uuid = await Zotero.DB.executeTransaction(async () => {
+    const identity = await Zotero.DB.valueQueryAsync(
+      `SELECT uuid FROM ${table} WHERE conversation_key = ? AND title_state = 'pending'
+       AND EXISTS (SELECT 1 FROM ${CHAT_MESSAGES_TABLE} WHERE id = ? AND conversation_key = ? AND role = 'assistant' AND text <> '')`,
+      [key, assistantId, key],
+    );
+    if (!identity) return null;
+    await Zotero.DB.queryAsync(
+      `UPDATE ${table} SET title_state = 'attempted' WHERE uuid = ?`,
+      [identity],
+    );
+    return String(identity);
+  });
+  if (!uuid) return false;
+  const title = normalizeConversationTitleSeed(await generate());
+  if (!title) return false;
+  await Zotero.DB.queryAsync(
+    `UPDATE ${table} SET title = ?, title_state = 'generated'
+    WHERE uuid = ? AND title_state = 'attempted'`,
+    [title, uuid],
+  );
+  return true;
+}
+
 export async function renameGlobalConversation(
   conversationKey: number,
   newTitle: string,
@@ -2182,7 +2301,7 @@ export async function renameGlobalConversation(
   if (!normalizedKey) return;
   const title = normalizeConversationTitleSeed(newTitle);
   await Zotero.DB.queryAsync(
-    `UPDATE ${GLOBAL_CONVERSATIONS_TABLE} SET title = ? WHERE conversation_key = ?`,
+    `UPDATE ${GLOBAL_CONVERSATIONS_TABLE} SET title = ?, title_state = 'manual' WHERE conversation_key = ?`,
     [title || null, normalizedKey],
   );
 }
@@ -2195,7 +2314,7 @@ export async function renamePaperConversation(
   if (!normalizedKey) return;
   const title = normalizeConversationTitleSeed(newTitle);
   await Zotero.DB.queryAsync(
-    `UPDATE ${PAPER_CONVERSATIONS_TABLE} SET title = ? WHERE conversation_key = ?`,
+    `UPDATE ${PAPER_CONVERSATIONS_TABLE} SET title = ?, title_state = 'manual' WHERE conversation_key = ?`,
     [title || null, normalizedKey],
   );
 }

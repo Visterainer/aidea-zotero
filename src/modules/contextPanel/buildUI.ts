@@ -487,22 +487,18 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     textContent: i18n.modelSelectHint,
   });
   // Custom dropdown wrapper
-  const trModelDropdown = createElement(doc, "div", "llm-tr-dropdown", {
-    id: "llm-tr-model",
-  }) as HTMLDivElement;
-  const trModelTrigger = createElement(
+  const trModelDropdown = createElement(
     doc,
     "div",
-    "llm-tr-dropdown-trigger",
-  ) as HTMLDivElement;
-  trModelTrigger.textContent = "—";
-  const trModelArrow = createElement(
+    "llm-tr-dropdown llm-tr-choice",
+    { id: "llm-tr-model" },
+  );
+  const trModelTrigger = createElement(
     doc,
-    "span",
-    "llm-tr-dropdown-arrow",
-  ) as HTMLSpanElement;
-  trModelArrow.textContent = "▾";
-  trModelTrigger.appendChild(trModelArrow);
+    "button",
+    "llm-tr-dropdown-trigger llm-tr-choice-select",
+    { type: "button", textContent: "—" },
+  );
   const trModelMenu = createElement(
     doc,
     "div",
@@ -540,22 +536,18 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     id: "llm-tr-reasoning-label",
     textContent: i18n.reasoningEffort,
   });
-  const trReasoningDropdown = createElement(doc, "div", "llm-tr-dropdown", {
-    id: "llm-tr-reasoning",
-  }) as HTMLDivElement;
-  const trReasoningTrigger = createElement(
+  const trReasoningDropdown = createElement(
     doc,
     "div",
-    "llm-tr-dropdown-trigger",
-  ) as HTMLDivElement;
-  trReasoningTrigger.textContent = "—";
-  const trReasoningArrow = createElement(
+    "llm-tr-dropdown llm-tr-choice",
+    { id: "llm-tr-reasoning" },
+  );
+  const trReasoningTrigger = createElement(
     doc,
-    "span",
-    "llm-tr-dropdown-arrow",
-  ) as HTMLSpanElement;
-  trReasoningArrow.textContent = "▾";
-  trReasoningTrigger.appendChild(trReasoningArrow);
+    "button",
+    "llm-tr-dropdown-trigger llm-tr-choice-select",
+    { type: "button", textContent: "—" },
+  );
   const trReasoningMenu = createElement(
     doc,
     "div",
@@ -580,14 +572,15 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   );
   trReasoningRow.append(trReasoningLabel, trReasoningDropdown);
 
+  const trModelOptions = createElement(doc, "div", "llm-tr-model-options");
+  trModelOptions.append(trModelRow, trReasoningRow);
   const trLangRow = createLanguagePair(doc, i18n);
 
   // Assemble section 1
   sec1.body.append(
     trInputPathSection,
     trSavePathSection,
-    trModelRow,
-    trReasoningRow,
+    trModelOptions,
     trLangRow,
   );
 
@@ -1042,13 +1035,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   );
 
   // Assemble section 3
-  sec3.body.append(
-    trProgressSection,
-    trConsoleTitle,
-    trConsole,
-    trActions,
-    trEnvStatus,
-  );
+  sec3.body.append(trProgressSection, trConsoleTitle, trConsole);
 
   // ═══════════════════════════════════════════════════════════
   // Assemble all sections into root
@@ -1065,6 +1052,8 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     sec2.body,
     sec3.title,
     sec3.body,
+    trActions,
+    trEnvStatus,
   );
   translateScroll.appendChild(trRoot);
   translatePanel.appendChild(translateScroll);
@@ -1423,6 +1412,9 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   filePreviewExpanded.append(filePreviewList);
   filePreview.append(filePreviewHeader, filePreviewExpanded);
   contextPreviews.appendChild(filePreview);
+  contextPreviews.appendChild(
+    createElement(doc, "div", "llm-mention-chips", { id: "llm-mention-chips" }),
+  );
   inputSection.appendChild(contextPreviews);
   const chatReadinessBar = createChatReadinessPrompt(
     doc,
@@ -1602,16 +1594,25 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     reasoningDropdown,
     webAccessDropdown,
   );
-  actionsRight.append(sendSlot);
+  actionsRight.appendChild(sendSlot);
   actionsRow.append(actionsLeft, actionsRight);
   inputSection.appendChild(actionsRow);
 
-  // Shortcuts row — placed in bottomWrapper so contentWrapper's
-  // resize grip appears between chat and shortcuts
+  // renderShortcuts replaces the contents of #llm-shortcuts on every refresh.
+  const shortcutsHeader = createElement(doc, "div", "llm-shortcuts-header");
   const shortcutsRow = createElement(doc, "div", "llm-shortcuts", {
     id: "llm-shortcuts",
   });
-  discussionBottom.append(shortcutsRow, inputSection);
+  const citationToggle = createElement(doc, "button", "llm-citation-toggle", {
+    id: "llm-citation-toggle",
+    type: "button",
+    title: i18n.hideCitations,
+    disabled: !hasItem,
+  });
+  citationToggle.setAttribute("aria-label", i18n.showCitations);
+  citationToggle.setAttribute("aria-pressed", "true");
+  shortcutsHeader.append(shortcutsRow, citationToggle);
+  discussionBottom.append(shortcutsHeader, inputSection);
   bottomWrapper.appendChild(discussionBottom);
 
   // ── Setting Bottom (spacer to maintain height) ──

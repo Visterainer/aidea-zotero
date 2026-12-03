@@ -429,13 +429,11 @@ export function mountTranslateQueueView(
 ): void {
   mountOutputOptions(body);
   if (body.querySelector(`#${QUEUE_ID}`)) return;
-  const anchor = body
-    .querySelector("#llm-tr-start")
-    ?.closest(".llm-tr-actions");
-  if (!anchor?.parentNode) return;
+  const executionBody = body.querySelector("#llm-tr-sec-exec-body");
+  if (!executionBody) return;
   const root = el(body.ownerDocument!, "div", "llm-tr-queue");
   root.id = QUEUE_ID;
-  anchor.parentNode.insertBefore(root, anchor);
+  executionBody.appendChild(root);
 
   const win = body.ownerDocument?.defaultView;
   if (!win) return;

@@ -1,4 +1,5 @@
 pref("enable", true);
+pref("defaultCitationsEnabled", true);
 pref("input", "This is input");
 pref("apiBase", "oauth://openai-codex");
 pref("apiKey", "");

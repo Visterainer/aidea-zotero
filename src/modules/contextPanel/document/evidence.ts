@@ -1,3 +1,4 @@
+import type { MentionSource } from "../mentionSources";
 import type {
   DocumentLocator,
   DocumentKind,
@@ -6,6 +7,7 @@ import type {
 
 export type EvidenceRef = {
   id: string;
+  mention?: MentionSource;
   itemId: number;
   attachmentId?: string;
   itemKey?: string;

@@ -28,6 +28,9 @@ Task and formatting requirements:
 - When quoting or translating source text, preserve its formulas, symbols, numeric values, and citation markers without changing their meaning.
 - For translation, code, or another explicitly requested output format, follow that task's requirements without adding a general question-answer structure.`;
 
+export const CITATIONS_ON = "Support important source-specific claims with relevant evidence using only [[cite:ID]] markers supplied this turn. Place a marker near the statement or paragraph it supports; group citations for a continuous discussion of the same evidence instead of repeating them mechanically after every sentence. When combining facts from different excerpts, include each supporting source instead of assigning the whole paragraph to one excerpt. Before answering, check that each cited excerpt actually supports the facts beside its marker. Never invent IDs, sources, page numbers, or links; if relevant evidence is unavailable, do not fabricate a citation.";
+export const CITATIONS_OFF = "For this answer, use all supplied source material normally. Omit source annotations, including inline citation markers, citation footnotes, and an appended sources list. This turn-specific citation setting takes precedence over earlier citation formatting instructions.";
+
 /** Resolve per request; never mutate the user's saved conversational prompt. */
 export function resolveSystemPrompt(params: {
   systemPrompt?: string;

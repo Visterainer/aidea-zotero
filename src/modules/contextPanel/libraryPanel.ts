@@ -329,7 +329,9 @@ function ensureStandaloneLibrarySidenavButton(win: Window): void {
   syncStandaloneLibrarySidenavButtonState(win);
 }
 
-async function ensureStandaloneLibraryPanelVisible(win: Window): Promise<void> {
+export async function ensureStandaloneLibraryPanelVisible(
+  win: Window,
+): Promise<void> {
   const doc = win.document;
   const state = panelStateByWindow.get(win);
   const itemPane = getItemPaneElement(doc);

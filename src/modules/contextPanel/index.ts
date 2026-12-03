@@ -147,6 +147,10 @@ function attachLibraryManagedPanelHost(
 // Section Visibility
 // =============================================================================
 
+// A replacement XPI can have the same version and chrome URLs as its predecessor.
+// Share the stylesheet URL across windows, but renew it when the plugin reloads.
+const stylesheetLoadId = Date.now().toString(36);
+
 export function registerLLMStyles(win: _ZoteroTypes.MainWindow) {
   const doc = win.document;
   removeLLMStyles(win);
@@ -156,7 +160,7 @@ export function registerLLMStyles(win: _ZoteroTypes.MainWindow) {
   link.id = `${config.addonRef}-styles`;
   link.rel = "stylesheet";
   link.type = "text/css";
-  link.href = `chrome://${config.addonRef}/content/zoteroPane.css`;
+  link.href = `chrome://${config.addonRef}/content/zoteroPane.css?load=${stylesheetLoadId}`;
   doc.documentElement?.appendChild(link);
 
   // KaTeX styles for math rendering
@@ -164,7 +168,7 @@ export function registerLLMStyles(win: _ZoteroTypes.MainWindow) {
   katexLink.id = `${config.addonRef}-katex-styles`;
   katexLink.rel = "stylesheet";
   katexLink.type = "text/css";
-  katexLink.href = `chrome://${config.addonRef}/content/vendor/katex/katex.min.css`;
+  katexLink.href = `chrome://${config.addonRef}/content/vendor/katex/katex.min.css?load=${stylesheetLoadId}`;
   doc.documentElement?.appendChild(katexLink);
 }
 

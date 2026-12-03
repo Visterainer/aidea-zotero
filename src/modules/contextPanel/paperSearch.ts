@@ -362,6 +362,7 @@ export async function searchPaperCandidates(
   query: string,
   excludeContextItemId?: number | null,
   limit = 20,
+  preferredAttachmentId?: number,
 ): Promise<PaperSearchGroupCandidate[]> {
   if (!Number.isFinite(libraryID) || libraryID <= 0) return [];
   const normalizedLimit = Number.isFinite(limit)
@@ -410,6 +411,16 @@ export async function searchPaperCandidates(
   }
 
   candidates.sort((a, b) => {
+    if (!normalizedQuery && preferredAttachmentId) {
+      const preferred = (group: PaperSearchGroupCandidate) =>
+        Number(
+          group.attachments.some(
+            (entry) => entry.contextItemId === preferredAttachmentId,
+          ),
+        );
+      const difference = preferred(b) - preferred(a);
+      if (difference) return difference;
+    }
     const scoreDelta = b.score - a.score;
     if (scoreDelta !== 0) return scoreDelta;
     return b.modifiedAt - a.modifiedAt;

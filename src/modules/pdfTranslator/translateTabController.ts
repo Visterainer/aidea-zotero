@@ -324,12 +324,7 @@ export function populateTranslateModelSelector(
   menu.innerHTML = "";
 
   if (!choices.length) {
-    if (trigger) {
-      // Keep arrow
-      const arrow = trigger.querySelector(".llm-tr-dropdown-arrow");
-      trigger.textContent = "—";
-      if (arrow) trigger.appendChild(arrow);
-    }
+    trigger.textContent = "—";
     dropdownEl.dataset.value = "";
     dropdownEl.dataset.providerId = "";
     refreshTranslateReasoningSelector(dropdownEl, "", "");
@@ -346,9 +341,7 @@ export function populateTranslateModelSelector(
     dropdownEl.dataset.value = model;
     dropdownEl.dataset.providerId = providerId;
     // Update trigger text
-    const arrow = trigger!.querySelector(".llm-tr-dropdown-arrow");
-    trigger!.textContent = model;
-    if (arrow) trigger!.appendChild(arrow);
+    trigger.textContent = model;
     // Update selected highlight
     menu!.querySelectorAll(".llm-tr-dropdown-item").forEach((el: Element) => {
       const elModel = (el as HTMLElement).dataset.value || "";

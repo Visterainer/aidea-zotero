@@ -20,6 +20,11 @@ import {
 } from "../src/modules/contextPanel/state";
 import {
   clearAllChatHistory,
+  generateConversationTitleOnce,
+  getConversationCitationsEnabled,
+  setConversationCitationsEnabled,
+  createGlobalConversation,
+  createPaperConversation,
   loadConversationPath,
 } from "../src/utils/chatStore";
 import { initMemoryStore } from "../src/utils/memoryStore";
@@ -59,8 +64,8 @@ describe("chat request lifetime and stream persistence", function () {
       paper_contexts_json TEXT, screenshot_images TEXT, attachments_json TEXT, model_name TEXT,
       reasoning_summary TEXT, reasoning_details TEXT, context_refs_json TEXT);
       CREATE TABLE zotero_ai_chat_tree_state (conversation_key INTEGER PRIMARY KEY, active_root_id INTEGER, active_leaf_id INTEGER);
-      CREATE TABLE zotero_ai_global_conversations (conversation_key INTEGER PRIMARY KEY);
-      CREATE TABLE zotero_ai_paper_conversations (conversation_key INTEGER PRIMARY KEY);
+      CREATE TABLE zotero_ai_global_conversations (conversation_key INTEGER PRIMARY KEY, citations_enabled INTEGER NOT NULL DEFAULT 1);
+      CREATE TABLE zotero_ai_paper_conversations (conversation_key INTEGER PRIMARY KEY, citations_enabled INTEGER NOT NULL DEFAULT 1);
       CREATE TABLE zotero_ai_attachment_refs (owner_type TEXT, owner_id INTEGER, blob_hash TEXT, updated_at INTEGER, PRIMARY KEY(owner_type,owner_id,blob_hash));`);
     const prefs = new Map<string, unknown>();
     globals.Zotero = {
@@ -135,6 +140,143 @@ describe("chat request lifetime and stream persistence", function () {
     loadedConversationKeys.delete(key);
     chatHistory.delete(key);
   };
+
+  it("uses the configured default for new chats and stores each chat independently", async function () {
+    db.exec(`ALTER TABLE zotero_ai_global_conversations ADD COLUMN library_id INTEGER;
+      ALTER TABLE zotero_ai_paper_conversations ADD COLUMN parent_item_id INTEGER;`);
+    for (const table of ["zotero_ai_global_conversations", "zotero_ai_paper_conversations"]) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN title TEXT;
+        ALTER TABLE ${table} ADD COLUMN title_state TEXT;
+        ALTER TABLE ${table} ADD COLUMN created_at INTEGER`);
+    }
+    const a = await createGlobalConversation(1);
+    assert.isTrue(await getConversationCitationsEnabled(a));
+    await setConversationCitationsEnabled(a, false);
+    const b = await createPaperConversation(7);
+    assert.isTrue(await getConversationCitationsEnabled(b));
+    globals.Zotero.Prefs.set("extensions.zotero.aidea.defaultCitationsEnabled", false);
+    const c = await createGlobalConversation(1);
+    const d = await createPaperConversation(7);
+    assert.isFalse(await getConversationCitationsEnabled(c));
+    assert.isFalse(await getConversationCitationsEnabled(d));
+    assert.isTrue(await getConversationCitationsEnabled(b));
+    await setConversationCitationsEnabled(d, true);
+    assert.isFalse(await getConversationCitationsEnabled(a));
+    assert.isFalse(await getConversationCitationsEnabled(await createGlobalConversation(1)));
+  });
+
+  it("freezes citation mode on send and uses the new mode for a retry", async function () {
+    db.prepare("INSERT INTO zotero_ai_global_conversations(conversation_key) VALUES (?)").run(key);
+    const policies: boolean[] = [];
+    globals.fetch = async (_url: string, opts: RequestInit) => {
+      const payload = JSON.parse(String(opts.body));
+      const policy = payload.messages[0].content;
+      policies.push(!policy.includes("Omit source annotations"));
+      if (policies.length === 1) await setConversationCitationsEnabled(key, false);
+      return sse("Claim [[cite:e1]]");
+    };
+    await send("First");
+    const first = visible()[1].messageId!;
+    assert.equal(visible()[1].text, "Claim [[cite:e1]]");
+    await send("Second");
+    assert.equal(visible()[1].text, "Claim [[cite:e1]]");
+    assert.equal(visible()[3].text.trim(), "Claim");
+    await setConversationCitationsEnabled(key, true);
+    await retryLatestAssistantResponse(body, item, ...config);
+    assert.deepEqual(policies, [true, false, true]);
+    assert.equal(visible()[3].text, "Claim [[cite:e1]]");
+    assert.equal(visible()[1].messageId, first);
+  });
+
+  it("keeps a fallback title after failure, and leaves existing titles alone", async function () {
+    db.exec(`ALTER TABLE zotero_ai_global_conversations ADD COLUMN uuid TEXT;
+      ALTER TABLE zotero_ai_global_conversations ADD COLUMN title TEXT;
+      ALTER TABLE zotero_ai_global_conversations ADD COLUMN title_state TEXT;
+      INSERT INTO zotero_ai_global_conversations(conversation_key,uuid,title,title_state) VALUES (${key},'chat','First question','pending');
+      INSERT INTO ${M}(id,conversation_key,role,text,timestamp) VALUES(1,${key},'assistant','Completed',1)`);
+    let calls = 0;
+    const generate = async () => {
+      calls++;
+      throw new Error("offline");
+    };
+    assert.equal(
+      await generateConversationTitleOnce(key, 1, generate).catch(
+        (e) => e.message,
+      ),
+      "offline",
+    );
+    assert.isFalse(await generateConversationTitleOnce(key, 1, generate));
+    db.prepare(
+      "UPDATE zotero_ai_global_conversations SET title_state=NULL",
+    ).run();
+    assert.isFalse(await generateConversationTitleOnce(key, 1, generate));
+    assert.equal(calls, 1);
+    assert.equal(
+      db.prepare("SELECT title FROM zotero_ai_global_conversations").get()
+        ?.title,
+      "First question",
+    );
+  });
+
+  it("auto-names once through the normal send route and replays frozen sources on retry", async function () {
+    db.exec(`ALTER TABLE zotero_ai_global_conversations ADD COLUMN uuid TEXT;
+      ALTER TABLE zotero_ai_global_conversations ADD COLUMN title TEXT;
+      ALTER TABLE zotero_ai_global_conversations ADD COLUMN title_state TEXT;
+      INSERT INTO zotero_ai_global_conversations(conversation_key,uuid,title,title_state) VALUES (${key},'stable-chat','Question','pending')`);
+    const prompts: string[] = [];
+    let naming = 0;
+    globals.fetch = async (_url: string, opts: RequestInit) => {
+      const payload = JSON.parse(String(opts.body));
+      if (payload.stream) {
+        prompts.push(JSON.stringify(payload));
+        return sse("Answer");
+      }
+      naming++;
+      return Response.json({
+        choices: [{ message: { content: "Factor selection" } }],
+      });
+    };
+    const source = {
+      kind: "chat" as const,
+      key: "old-chat",
+      libraryID: 1,
+      title: "Earlier discussion",
+      text: "user: Method?\nassistant: Frozen answer.",
+    };
+    const saved = pauseQuery((sql) =>
+      sql.includes("title_state = 'generated'"),
+    );
+    await sendQuestion(
+      body,
+      item,
+      "Compare the sources",
+      undefined,
+      ...config,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [source],
+    );
+    await saved.reached;
+    saved.resume();
+    assert.equal(
+      db.prepare("SELECT title FROM zotero_ai_global_conversations").get()
+        ?.title,
+      "Factor selection",
+    );
+    forget();
+    await ensureConversationLoaded(item);
+    assert.deepEqual(visible()[0].contextRefs?.mentions, [source]);
+    await retryLatestAssistantResponse(body, item, ...config);
+    await send("Next");
+    assert.equal(naming, 1);
+    assert.include(prompts[0], "Frozen answer.");
+    assert.include(prompts[1], "Frozen answer.");
+  });
 
   for (const mode of ["send", "edit", "editLatest", "retry"]) {
     it(`blocks clear during the initial ${mode} history read before any new row has an ID`, async function () {

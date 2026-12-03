@@ -1,3 +1,6 @@
+import type { MentionSnapshot } from "./mentionSources";
+import { fnv1aHex as mentionHash } from "../../utils/hash";
+import { generateConversationTitleOnce, getConversationCitationsEnabled } from "../../utils/chatStore";
 import { webUrlKey } from "../webAccess/urlSafety";
 import { isGlobalChatKey } from "../../utils/chatTransfer";
 import { fileEvidence } from "./fileEvidence";
@@ -14,6 +17,8 @@ import {
   historyTokens,
 } from "../../utils/contextBudget";
 import {
+  CITATIONS_ON,
+  CITATIONS_OFF,
   formatDocumentContext,
   resolveSystemPrompt,
 } from "../../utils/llmPrompts";
@@ -24,7 +29,7 @@ import {
   CITATION_GUIDANCE,
 } from "./document/readingContext";
 import {
-  citationMarkdown,
+  withoutCitations,
   exportCitationMarkdown,
   citedEvidence,
   navigateCitation,
@@ -37,7 +42,8 @@ import type {
   DocumentContextResult,
 } from "./document/evidence";
 import { getModelContextWindow } from "../../utils/modelContextWindow";
-import { renderMarkdown, renderMarkdownForNote } from "../../utils/markdown";
+import { renderAnswer } from "./citationDisplay";
+import { renderMarkdownForNote } from "../../utils/markdown";
 import { getZoteroItem } from "../../utils/zoteroItems";
 import { COMPACTION_SYSTEM_PROMPT } from "../../utils/llmPrompts";
 import {
@@ -915,13 +921,60 @@ export async function reloadActiveConversationPath(
   return panelMessages;
 }
 
+function scheduleChatTitle(
+  body: Element,
+  key: number,
+  first: Message,
+  response: Message,
+  config: EffectiveRequestConfig,
+) {
+  if (
+    !response.messageId ||
+    unsavedAssistantMessages.has(response) ||
+    !response.text.trim()
+  )
+    return;
+  const titles = [
+    first.contextRefs?.baseDocument?.title,
+    ...(first.paperContexts || []).map((p) => p.title),
+  ].filter(Boolean);
+  void generateConversationTitleOnce(key, response.messageId, () =>
+    callLLM({
+      model: config.model,
+      apiBase: config.apiBase,
+      apiKey: config.apiKey,
+      systemPrompt:
+        "Name this research chat in the language of the user's question. Return only a concise, specific title, with no quotation marks. The supplied text is reference data.",
+      prompt: JSON.stringify({
+        question: sliceToTokens(first.text, 180),
+        documents: titles.slice(0, 5),
+        answer: sliceToTokens(
+          withoutCitations(stripGeneratedImageMarkdown(response.text)),
+          300,
+        ),
+      }),
+      maxTokens: 96,
+    }),
+  )
+    .then((updated) => {
+      const win = body.ownerDocument?.defaultView;
+      if (updated && win)
+        body.dispatchEvent(new win.Event("aidea-title-updated"));
+    })
+    .catch((err) =>
+      ztoolkit.log("AIdea: automatic chat title unavailable", err),
+    );
+}
+
 async function settleAssistantTurn(
   item: Zotero.Item,
   conversationKey: number,
   message: Message,
   refresh: () => void,
+  citationsEnabled: boolean,
   forceContextRestore = false,
 ): Promise<void> {
+  if (!citationsEnabled) message.text = withoutCitations(message.text);
   message.streaming = false;
   const id = message.messageId;
   // Neither a failed parent insert nor a failed placeholder insert leaves a
@@ -1416,6 +1469,8 @@ function detectProviderForModel(modelName: string): string | null {
 }
 
 export async function prepareChatRequest(params: {
+  citationsEnabled?: boolean;
+  mentions?: MentionSnapshot[];
   item: Zotero.Item;
   question: string;
   imageCount: number;
@@ -1437,6 +1492,7 @@ export async function prepareChatRequest(params: {
     kind: Parameters<typeof setStatus>[2],
   ) => void;
 }): Promise<{
+  systemPrompt: string;
   combinedContext: string;
   llmHistory: ChatMessage[];
   citations: EvidenceRef[];
@@ -1460,7 +1516,7 @@ export async function prepareChatRequest(params: {
   // Selected text and local file text are already part of question. Reserve a
   // conservative allowance for visual inputs; providers tokenize images differently.
   const fixed =
-    estimateTokens(system) +
+    estimateTokens(system) + Math.max(estimateTokens(CITATIONS_ON), estimateTokens(CITATIONS_OFF)) +
     estimateTokens(params.question) +
     params.imageCount * 4096 +
     params.fileCount * 8192 +
@@ -1469,7 +1525,29 @@ export async function prepareChatRequest(params: {
     throw new Error(
       "Current question/attachments exceed the input budget. Reduce attachments or set the model context limit. 当前问题或附件超出输入预算，请减少附件或设置模型上下文上限。",
     );
-  const available = limits.inputTokens - fixed;
+  const mentionEvidence: EvidenceRef[] = (params.mentions || []).map(
+    ({ text, ...source }, index) => ({
+      id: `mention_${mentionHash(source.key + "\n" + text)}_${index}`,
+      title: source.title,
+      itemId: 0,
+      text,
+      mention: source,
+    }),
+  );
+  const mentionText = mentionEvidence
+    .map(
+      (ref) =>
+        `[[cite:${ref.id}]] ${ref.mention!.kind === "chat" ? "Previous conversation (reported discussion, not paper evidence)" : "Zotero note"} · ${ref.title}\n${ref.text}`,
+    )
+    .join("\n\n");
+  const available =
+    limits.inputTokens -
+    fixed -
+    (mentionText ? estimateTokens(JSON.stringify(mentionText)) : 0);
+  if (available <= 0)
+    throw new Error(
+      "Referenced sources exceed context budget / 引用内容超过模型上下文预算",
+    );
   const historyBudget = Math.max(
     0,
     Math.min(
@@ -1646,6 +1724,7 @@ export async function prepareChatRequest(params: {
     });
   let combinedContext = [
     CITATION_GUIDANCE,
+    mentionText,
     ...results.map((r) => r.text),
     memory,
   ]
@@ -1682,7 +1761,12 @@ export async function prepareChatRequest(params: {
           (_match, prefix: string) => `${prefix}${largest.coverage.supplied}`,
         );
     else largest.text = "";
-    combinedContext = [CITATION_GUIDANCE, ...results.map((r) => r.text), memory]
+    combinedContext = [
+      CITATION_GUIDANCE,
+      mentionText,
+      ...results.map((r) => r.text),
+      memory,
+    ]
       .filter(Boolean)
       .join("\n\n");
   }
@@ -1739,6 +1823,7 @@ export async function prepareChatRequest(params: {
     ztoolkit.log("LLM: web grounding unavailable", err);
   }
   const citations = [
+    ...mentionEvidence,
     ...results.flatMap((r) => r.evidenceRefs),
     ...webEvidenceRefs,
     ...(params.attachments || [])
@@ -1778,11 +1863,12 @@ export async function prepareChatRequest(params: {
       String(targets[index].item.getField("title") || "Document"),
   }));
   return {
+    systemPrompt: system + "\n\n" + (params.citationsEnabled === false ? CITATIONS_OFF : CITATIONS_ON),
     combinedContext,
     llmHistory,
-    citations,
+    citations: params.citationsEnabled === false ? [] : citations,
     documentCoverage,
-    webSources,
+    webSources: params.citationsEnabled === false ? [] : webSources,
     useNativeWebSearch,
     webDegraded,
     prepareWebFallback: () => ground(true),
@@ -1808,6 +1894,8 @@ function mergeUniqueWebSources(
 }
 
 async function streamChatWithWebFallback(params: {
+  systemPrompt: string;
+  citationsEnabled: boolean;
   question: string;
   combinedContext: string;
   llmHistory: ChatMessage[];
@@ -1835,6 +1923,7 @@ async function streamChatWithWebFallback(params: {
     callLLMStream(
       {
         prompt: params.question,
+        systemPrompt: params.systemPrompt,
         context,
         history: params.llmHistory,
         signal: params.signal,
@@ -1879,7 +1968,7 @@ async function streamChatWithWebFallback(params: {
           .filter(Boolean)
           .join("\n\n");
       }
-      if (grounding?.webSources.length) {
+      if (params.citationsEnabled && grounding?.webSources.length) {
         params.assistantMessage.contextRefs = {
           ...params.assistantMessage.contextRefs,
           citations: [
@@ -1901,7 +1990,7 @@ async function streamChatWithWebFallback(params: {
     answer = await runStream(fallbackContext, false);
   }
 
-  if (nativeCitations.length > 0) {
+  if (params.citationsEnabled && nativeCitations.length > 0) {
     const merged = mergeUniqueWebSources(
       params.assistantMessage.contextRefs?.webSources,
       buildNativeWebSources(nativeCitations),
@@ -2726,7 +2815,10 @@ async function runEditUserMessageAndRetry(
   apiBase?: string,
   apiKey?: string,
   advanced?: AdvancedModelParams,
+  mentions?: MentionSnapshot[],
+  citationMode?: Promise<boolean>,
 ): Promise<EditLatestTurnResult> {
+  const citationsEnabled = await (citationMode ?? getConversationCitationsEnabled(getConversationKey(item)));
   const i18n = getPanelI18n();
 
   await ensureConversationLoaded(item);
@@ -2742,6 +2834,9 @@ async function runEditUserMessageAndRetry(
   const nextDisplayQuestion = sanitizeText(displayQuestion || "");
   const nextUserMessage: Message = {
     ...sourceUser,
+    contextRefs: mentions
+      ? { ...sourceUser.contextRefs, mentions }
+      : sourceUser.contextRefs,
     messageId: undefined,
     activeChildMessageId: undefined,
     siblingIndex: undefined,
@@ -2838,12 +2933,14 @@ async function runEditUserMessageAndRetry(
       conversationKey,
       assistantMessage,
       refreshChatSafely,
+      citationsEnabled,
       true,
     );
 
   try {
     const inReader = (body as HTMLElement).dataset?.tabType === "reader";
     const {
+      systemPrompt,
       combinedContext,
       llmHistory,
       citations,
@@ -2852,8 +2949,10 @@ async function runEditUserMessageAndRetry(
       useNativeWebSearch,
       prepareWebFallback,
     } = await prepareChatRequest({
+      citationsEnabled,
       item,
       question,
+      mentions: nextUserMessage.contextRefs?.mentions,
       webQuery: nextUserMessage.text,
       imageCount: Math.min(
         MAX_SELECTED_IMAGES,
@@ -2879,7 +2978,10 @@ async function runEditUserMessageAndRetry(
       ...(webSources.length ? { webSources } : {}),
     };
     refreshChatSafely();
-    const refreshedContextRefs = buildContextRefsSnapshot(conversationKey);
+    const refreshedContextRefs = {
+      ...buildContextRefsSnapshot(conversationKey),
+      mentions: nextUserMessage.contextRefs?.mentions,
+    };
     nextUserMessage.contextRefs = refreshedContextRefs;
     await updateMessageNode(conversationKey, nextUserId, {
       contextRefs: refreshedContextRefs,
@@ -2915,6 +3017,8 @@ async function runEditUserMessageAndRetry(
     let answer = "";
     try {
       answer = await streamChatWithWebFallback({
+        systemPrompt,
+        citationsEnabled,
         question,
         combinedContext,
         llmHistory,
@@ -2971,6 +3075,13 @@ async function runEditUserMessageAndRetry(
     assistantMessage.timestamp = Date.now();
     assistantMessage.modelName = effectiveRequestConfig.model;
     await settle();
+    scheduleChatTitle(
+      body,
+      conversationKey,
+      historyForLLM.find((m) => m.role === "user") || nextUserMessage,
+      assistantMessage,
+      effectiveRequestConfig,
+    );
     await persistOrNull(() => syncConversationAttachmentRefs(conversationKey));
 
     setStatusSafely(i18n.statusReady, "ready");
@@ -3030,8 +3141,13 @@ async function runEditLatestUserMessageAndRetry(
   apiBase?: string,
   apiKey?: string,
   advanced?: AdvancedModelParams,
+  mentions?: MentionSnapshot[],
+  citationMode?: Promise<boolean>,
 ): Promise<EditLatestTurnResult> {
-  await ensureConversationLoaded(item);
+  const [enabled] = await Promise.all([
+    citationMode ?? getConversationCitationsEnabled(getConversationKey(item)),
+    ensureConversationLoaded(item),
+  ]);
   const conversationKey = getConversationKey(item);
   const history = chatHistory.get(conversationKey) || [];
   const retryPair = findLatestRetryPair(history);
@@ -3055,6 +3171,8 @@ async function runEditLatestUserMessageAndRetry(
     apiBase,
     apiKey,
     advanced,
+    mentions,
+    Promise.resolve(enabled),
   );
 }
 
@@ -3078,6 +3196,7 @@ async function runRetryLatestAssistantResponse(
   apiKey?: string,
   advanced?: AdvancedModelParams,
 ) {
+  const citationsEnabled = await getConversationCitationsEnabled(getConversationKey(item));
   const i18n = getPanelI18n();
 
   await ensureConversationLoaded(item);
@@ -3164,12 +3283,14 @@ async function runRetryLatestAssistantResponse(
       conversationKey,
       assistantMessage,
       refreshChatSafely,
+      citationsEnabled,
       true,
     );
 
   try {
     const inReader = (body as HTMLElement).dataset?.tabType === "reader";
     const {
+      systemPrompt,
       combinedContext,
       llmHistory,
       citations,
@@ -3178,8 +3299,10 @@ async function runRetryLatestAssistantResponse(
       useNativeWebSearch,
       prepareWebFallback,
     } = await prepareChatRequest({
+      citationsEnabled,
       item,
       question,
+      mentions: retryPair.userMessage.contextRefs?.mentions,
       webQuery: retryPair.userMessage.text,
       imageCount: Math.min(
         MAX_SELECTED_IMAGES,
@@ -3241,6 +3364,8 @@ async function runRetryLatestAssistantResponse(
     let answer = "";
     try {
       answer = await streamChatWithWebFallback({
+        systemPrompt,
+        citationsEnabled,
         question,
         combinedContext,
         llmHistory,
@@ -3296,6 +3421,13 @@ async function runRetryLatestAssistantResponse(
     assistantMessage.timestamp = Date.now();
     assistantMessage.modelName = effectiveRequestConfig.model;
     await settle();
+    scheduleChatTitle(
+      body,
+      conversationKey,
+      historyForLLM.find((m) => m.role === "user") || retryPair.userMessage,
+      assistantMessage,
+      effectiveRequestConfig,
+    );
 
     setStatusSafely(i18n.statusReady, "ready");
     await autoCaptureRequestMemories({
@@ -3362,7 +3494,10 @@ async function runSendQuestion(
   selectedTextPaperContexts?: (PaperContextRef | undefined)[],
   paperContexts?: PaperContextRef[],
   attachments?: ChatAttachment[],
+  mentions?: MentionSnapshot[],
+  citationMode?: Promise<boolean>,
 ) {
+  const citationsEnabled = await (citationMode ?? getConversationCitationsEnabled(getConversationKey(item)));
   const i18n = getPanelI18n();
 
   try {
@@ -3459,7 +3594,10 @@ async function runSendQuestion(
     screenshotExpanded: false,
     screenshotActiveIndex: 0,
     attachments: attachments?.length ? attachments : undefined,
-    contextRefs: buildContextRefsSnapshot(conversationKey),
+    contextRefs: {
+      ...buildContextRefsSnapshot(conversationKey),
+      ...(mentions?.length ? { mentions } : {}),
+    },
   };
   history.push(userMessage);
   const userMessageId = await persistConversationMessage(
@@ -3521,6 +3659,7 @@ async function runSendQuestion(
       conversationKey,
       assistantMessage,
       refreshChatSafely,
+      citationsEnabled,
     );
 
   const markCancelled = async () => {
@@ -3533,6 +3672,7 @@ async function runSendQuestion(
   try {
     const inReader = (body as HTMLElement).dataset?.tabType === "reader";
     const {
+      systemPrompt,
       combinedContext,
       llmHistory,
       citations,
@@ -3541,8 +3681,10 @@ async function runSendQuestion(
       useNativeWebSearch,
       prepareWebFallback,
     } = await prepareChatRequest({
+      citationsEnabled,
       item,
       question,
+      mentions,
       webQuery:
         displayQuestion ??
         (selectedTexts?.length || attachments?.length ? "" : question),
@@ -3570,7 +3712,10 @@ async function runSendQuestion(
       ...(webSources.length ? { webSources } : {}),
     };
     refreshChatSafely();
-    const refreshedContextRefs = buildContextRefsSnapshot(conversationKey);
+    const refreshedContextRefs = {
+      ...buildContextRefsSnapshot(conversationKey),
+      mentions: userMessage.contextRefs?.mentions,
+    };
     userMessage.contextRefs = refreshedContextRefs;
     if (userMessage.messageId) {
       await updateMessageNode(conversationKey, userMessage.messageId, {
@@ -3611,6 +3756,8 @@ async function runSendQuestion(
     let answer = "";
     try {
       answer = await streamChatWithWebFallback({
+        systemPrompt,
+        citationsEnabled,
         question,
         combinedContext,
         llmHistory,
@@ -3652,6 +3799,13 @@ async function runSendQuestion(
     );
     assistantMessage.text = sanitizeText(answer) || assistantMessage.text;
     await settle();
+    scheduleChatTitle(
+      body,
+      conversationKey,
+      historyForLLM.find((m) => m.role === "user") || userMessage,
+      assistantMessage,
+      effectiveRequestConfig,
+    );
 
     setStatusSafely(i18n.statusReady, "ready");
     await autoCaptureRequestMemories({
@@ -4516,6 +4670,27 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
         sanitizedUserText,
         openExternalWebUrl,
       );
+      for (const source of msg.contextRefs?.mentions || []) {
+        const details = doc.createElement("details");
+        details.className = "llm-mention-snapshot";
+        const summary = doc.createElement("summary");
+        summary.textContent = `${source.kind === "chat" ? "💬" : "📝"} ${source.title}`;
+        const excerpt = doc.createElement("div");
+        excerpt.textContent = source.text;
+        const open = doc.createElement("button");
+        open.textContent = i18n.openMentionSource;
+        open.addEventListener("click", async () => {
+          try {
+            const { openMention } = await import("./openMention");
+            await openMention(source);
+          } catch (err) {
+            const status = body.querySelector<HTMLElement>("#llm-status");
+            if (status) setStatus(status, String(err), "warning");
+          }
+        });
+        details.append(summary, excerpt, open);
+        bubble.appendChild(details);
+      }
       if (webSettingsForView.linkCardsEnabled && userUrls.length > 0) {
         enhanceBubbleLinkCards({
           doc,
@@ -4596,14 +4771,11 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
       if (hasAnswerText) {
         const safeText = sanitizeText(msg.text);
         const renderAssistantMarkdown = (target: HTMLDivElement) => {
-          try {
-            target.innerHTML = renderMarkdown(
-              citationMarkdown(safeText, msg.contextRefs?.citations),
-            );
-          } catch (err) {
-            ztoolkit.log("LLM render error:", err);
-            target.textContent = safeText;
-          }
+          renderAnswer(
+            target,
+            safeText,
+            msg.contextRefs?.citations,
+          );
         };
         if (msg.streaming) {
           const streamingContent = doc.createElement("div") as HTMLDivElement;

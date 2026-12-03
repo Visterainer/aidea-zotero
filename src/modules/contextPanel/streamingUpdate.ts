@@ -1,4 +1,4 @@
-import { citationMarkdown } from "./citations";
+import { renderAnswer } from "./citationDisplay";
 import type { EvidenceRef } from "./document/evidence";
 /**
  * Streaming Update Module
@@ -8,7 +8,6 @@ import type { EvidenceRef } from "./document/evidence";
  * only the last assistant bubble is patched in place.
  */
 
-import { renderMarkdown } from "../../utils/markdown";
 import { sanitizeText } from "./textUtils";
 
 // ---------------------------------------------------------------------------
@@ -141,11 +140,7 @@ export function patchStreamingBubble(
     bubble.appendChild(contentEl);
   }
 
-  try {
-    contentEl.innerHTML = renderMarkdown(citationMarkdown(safeText, citations));
-  } catch {
-    contentEl.textContent = safeText;
-  }
+  renderAnswer(contentEl, safeText, citations);
 }
 
 /**

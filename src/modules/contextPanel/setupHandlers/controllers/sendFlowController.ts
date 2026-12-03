@@ -1,3 +1,4 @@
+import type { MentionSnapshot, MentionSource } from "../../mentionSources";
 import {
   historyClearInProgressMessage,
   withChatHistoryRequest,
@@ -77,6 +78,17 @@ type SendFlowControllerDeps = {
     title: string,
   ) => Promise<void>;
   getSelectedProfile: () => SelectedProfile | null;
+  getCitationMode?: () => Promise<boolean> | undefined;
+  getMentionSources?: (key: number) => MentionSource[];
+  prepareMentions?: (
+    sources: MentionSource[],
+    question: string,
+    profile: { model: string; apiBase: string },
+    composedQuestion: string,
+    imageCount: number,
+    fileCount: number,
+  ) => Promise<MentionSnapshot[]>;
+  clearMentions?: (key: number) => void;
   getCurrentModelName: () => string;
   isScreenshotUnsupportedModel: (modelName: string) => boolean;
   getActiveEditSession: () => EditLatestTurnMarker | null;
@@ -97,6 +109,8 @@ type SendFlowControllerDeps = {
     apiBase?: string,
     apiKey?: string,
     advanced?: AdvancedModelParams,
+    mentions?: MentionSnapshot[],
+    citationMode?: Promise<boolean>,
   ) => Promise<EditLatestTurnResult>;
   sendQuestion: (
     body: Element,
@@ -113,6 +127,8 @@ type SendFlowControllerDeps = {
     selectedTextPaperContexts?: (PaperContextRef | undefined)[],
     paperContexts?: PaperContextRef[],
     attachments?: ChatAttachment[],
+    mentions?: MentionSnapshot[],
+    citationMode?: Promise<boolean>,
   ) => Promise<void>;
   clearSelectedImageState: (itemId: number) => void;
   clearSelectedPaperState: (itemId: number) => void;
@@ -132,7 +148,9 @@ type SendFlowControllerDeps = {
 export function createSendFlowController(deps: SendFlowControllerDeps): {
   doSend: () => Promise<void>;
 } {
+  let preparingMentions = false;
   const doSend = async () => {
+    if (preparingMentions) return;
     const labels = getPanelI18n();
     if (deps.isPanelGenerating()) {
       deps.setStatusMessage?.(labels.waitForCurrentResponse, "ready");
@@ -147,6 +165,8 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
 
     const textContextConversationKey = deps.getConversationKey(item);
     const text = deps.inputBox.value.trim();
+    const citationMode = deps.getCitationMode?.();
+    const sources = deps.getMentionSources?.(textContextConversationKey) || [];
     const selectedContexts =
       textContextConversationKey > 0
         ? deps.getSelectedTextContextEntries(textContextConversationKey)
@@ -169,7 +189,8 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
       !text &&
       !primarySelectedText &&
       !selectedPaperContexts.length &&
-      !selectedFiles.length
+      !selectedFiles.length &&
+      !sources.length
     ) {
       deps.setStatusMessage?.(labels.emptyPromptStatus, "warning");
       return;
@@ -178,7 +199,9 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
     const promptText = deps.resolvePromptText(
       text,
       primarySelectedText,
-      selectedFiles.length > 0 || selectedPaperContexts.length > 0,
+      selectedFiles.length > 0 ||
+        selectedPaperContexts.length > 0 ||
+        sources.length > 0,
     );
     if (!promptText) return;
 
@@ -210,21 +233,6 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
       ? resolvedPromptText
       : text || resolvedPromptText;
 
-    const titleSeed =
-      deps.normalizeConversationTitleSeed(text) ||
-      deps.normalizeConversationTitleSeed(resolvedPromptText);
-    const touchTitle = deps.isGlobalMode()
-      ? deps.touchGlobalConversationTitle
-      : deps.touchPaperConversationTitle;
-    // The title write is intentionally concurrent with dispatch, but may not
-    // outlive the clear blocker and write under a freshly reused key.
-    void withChatHistoryRequest(
-      () => touchTitle(textContextConversationKey, titleSeed),
-      () => undefined,
-    ).catch((err) =>
-      ztoolkit.log("LLM: Failed to touch conversation title", err),
-    );
-
     const selectedProfile = deps.getSelectedProfile();
     const activeModelName = (
       deps.getCurrentModelName() ||
@@ -241,6 +249,53 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
     const images = deps.isScreenshotUnsupportedModel(activeModelName)
       ? []
       : selectedImages;
+
+    let mentions: MentionSnapshot[] | undefined;
+    if (sources.length && deps.prepareMentions) {
+      preparingMentions = true;
+      try {
+        mentions = await deps.prepareMentions(
+          sources,
+          resolvedPromptText,
+          {
+            model: activeModelName,
+            apiBase: selectedProfile?.apiBase || "",
+          },
+          composedQuestion,
+          images.length,
+          selectedFiles.filter(
+            (file) => file.storedPath && file.category !== "image",
+          ).length,
+        );
+        if (
+          deps.getItem() !== item ||
+          deps.getConversationKey(item) !== textContextConversationKey ||
+          deps.inputBox.value.trim() !== text ||
+          deps.getMentionSources?.(textContextConversationKey) !== sources ||
+          deps.isPanelGenerating()
+        )
+          return;
+      } catch (err) {
+        deps.setStatusMessage?.(String(err), "warning");
+        return;
+      } finally {
+        preparingMentions = false;
+      }
+    }
+    const titleSeed =
+      deps.normalizeConversationTitleSeed(text) ||
+      deps.normalizeConversationTitleSeed(resolvedPromptText);
+    const touchTitle = deps.isGlobalMode()
+      ? deps.touchGlobalConversationTitle
+      : deps.touchPaperConversationTitle;
+    // The title write is intentionally concurrent with dispatch, but may not
+    // outlive the clear blocker and write under a freshly reused key.
+    void withChatHistoryRequest(
+      () => touchTitle(textContextConversationKey, titleSeed),
+      () => undefined,
+    ).catch((err) =>
+      ztoolkit.log("LLM: Failed to touch conversation title", err),
+    );
 
     const activeEditSession = deps.getActiveEditSession();
     if (activeEditSession) {
@@ -277,6 +332,8 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
         selectedProfile?.apiBase,
         selectedProfile?.apiKey,
         undefined,
+        mentions,
+        citationMode,
       );
       if (editResult !== "ok") {
         if (editResult === "stale") {
@@ -293,6 +350,7 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
         return;
       }
 
+      if (mentions) deps.clearMentions?.(textContextConversationKey);
       deps.inputBox.value = "";
       deps.clearSelectedImageState(item.id);
       // Pinned context (papers, files) is NOT cleared after send —
@@ -324,6 +382,7 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
       selectedPaperContexts.length > 0 || selectedFiles.length > 0,
     );
 
+    if (mentions) deps.clearMentions?.(textContextConversationKey);
     const sendTask = deps.sendQuestion(
       deps.body,
       item,
@@ -339,6 +398,8 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
       selectedTexts.length ? selectedTextPaperContexts : undefined,
       selectedPaperContexts.length ? selectedPaperContexts : undefined,
       selectedFiles.length ? selectedFiles : undefined,
+      mentions,
+      citationMode,
     );
     const win = deps.body.ownerDocument?.defaultView;
     if (win) {

@@ -1,5 +1,8 @@
 import { translationTextDirection } from "./languages";
-import { citationMarkdown, evidenceForExport } from "./citations";
+import {
+  citationMarkdown,
+  evidenceForExport,
+} from "./citations";
 import { renderMarkdownForNote } from "../../utils/markdown";
 import { getZoteroItem } from "../../utils/zoteroItems";
 import {
@@ -88,7 +91,10 @@ function buildScreenshotImagesHtmlForNote(images: string[]): string {
   return `<div><p>${escapeNoteHtml(label)}</p>${blocks}</div>`;
 }
 
-export function buildChatHistoryNotePayload(messages: Message[]): {
+export function buildChatHistoryNotePayload(
+  messages: Message[],
+  forClipboard = false,
+): {
   noteHtml: string;
   noteText: string;
 } {
@@ -96,11 +102,10 @@ export function buildChatHistoryNotePayload(messages: Message[]): {
   const textLines: string[] = [];
   const htmlBlocks: string[] = [];
   for (const msg of messages) {
-    const text = citationMarkdown(
-      sanitizeText(msg.text || "").trim(),
-      msg.contextRefs?.citations,
-      true,
-    );
+    const raw = sanitizeText(msg.text || "").trim();
+    const text = forClipboard && msg.role === "user"
+      ? raw
+      : citationMarkdown(raw, msg.contextRefs?.citations, true);
     const screenshotImages = normalizeScreenshotImagesForNote(
       msg.screenshotImages,
     );
@@ -541,6 +546,7 @@ export async function createStandaloneNoteFromChatHistory(
 
 export async function buildValidatedChatHistoryNotePayload(
   messages: Message[],
+  forClipboard = false,
 ): Promise<ReturnType<typeof buildChatHistoryNotePayload>> {
   const validated = await Promise.all(
     messages.map(async (message) => ({
@@ -551,5 +557,5 @@ export async function buildValidatedChatHistoryNotePayload(
       },
     })),
   );
-  return buildChatHistoryNotePayload(validated);
+  return buildChatHistoryNotePayload(validated, forClipboard);
 }

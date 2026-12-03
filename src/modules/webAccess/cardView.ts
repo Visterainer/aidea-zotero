@@ -409,6 +409,7 @@ function upgradeStandaloneParagraphLinks(params: {
     const links = Array.from(p.querySelectorAll("a[href]")) as Element[];
     if (links.length !== 1) continue;
     const link = links[0] as HTMLAnchorElement;
+    if (link.classList.contains("llm-citation-marker")) continue;
     const href = link.getAttribute("href") || "";
     if (!/^https?:\/\//i.test(href)) continue;
     // Only upgrade when the entire paragraph is essentially just this single link

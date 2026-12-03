@@ -22,7 +22,7 @@ import {
   retrievalQuestion,
   CITATION_GUIDANCE,
 } from "../src/modules/contextPanel/document/readingContext";
-import { resolveSystemPrompt } from "../src/utils/llmPrompts";
+import { CITATIONS_ON, CITATIONS_OFF, resolveSystemPrompt } from "../src/utils/llmPrompts";
 import { formatRelevantMemoriesContext } from "../src/utils/memoryStore";
 import {
   citationMarkdown,
@@ -300,6 +300,7 @@ describe("reading context and citations", function () {
           estimateTokens(resolveSystemPrompt({ locale: "en-US" })) +
           estimateTokens(question) +
           estimateTokens(CITATION_GUIDANCE) +
+          estimateTokens(CITATIONS_ON) +
           256 +
           128 +
           1024) /
@@ -519,6 +520,18 @@ describe("reading context and citations", function () {
       [4, 5],
     );
     assert.notInclude(result.combinedContext, "stale first question");
+    const without = await prepareChatRequest({
+      ...args,
+      citationsEnabled: false,
+      advanced: { temperature: 0.3, maxTokens: 512, contextWindowTokens: 4096 },
+      paperContexts: [{ itemId: 5, contextItemId: 5, title: "Other" }],
+    });
+    assert.equal(without.combinedContext, result.combinedContext);
+    assert.deepEqual(without.documentCoverage, result.documentCoverage);
+    assert.deepEqual(without.llmHistory, result.llmHistory);
+    assert.isEmpty(without.citations);
+    assert.include(without.systemPrompt, CITATIONS_OFF);
+    assert.include(result.systemPrompt, CITATIONS_ON);
     const next = await prepareChatRequest({ ...args, paperContexts: [] });
     assert.isFalse(next.citations.some((r) => r.itemId === 5));
     try {
@@ -597,6 +610,26 @@ describe("reading context and citations", function () {
     ]);
     assert.include(note.noteHtml, "zotero://open-pdf/");
     assert.notInclude(note.noteText, "[[cite:");
+  });
+
+  it("copies each answer with its own citations, preserving user text, normal links and code", function () {
+    const text =
+      "See [paper](https://example.org) [[cite:e1]] and `[[cite:e1]]`.";
+    const messages: Message[] = [
+      { role: "user", text: "Explain [[cite:e1]]", timestamp: 1 },
+      { role: "assistant", text, timestamp: 2, contextRefs: {
+        citations: [{ id: "e1", title: "Source", itemId: 1, text: "Evidence", itemKey: "KEY1" }],
+      } },
+      { role: "assistant", text: "A later plain answer.", timestamp: 3 },
+    ];
+    const { noteText } = buildChatHistoryNotePayload(messages, true);
+    assert.include(noteText, "user: Explain [[cite:e1]]");
+    assert.include(
+      noteText,
+      "model: See [paper](https://example.org) [Source](zotero://select/library/items/KEY1) and `[[cite:e1]]`.",
+    );
+    assert.isTrue(noteText.endsWith("model: A later plain answer."));
+    assert.equal(messages[1].text, text);
   });
 
   it("opens the stored page but drops stale positions after source changes", async function () {

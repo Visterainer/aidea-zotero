@@ -322,6 +322,7 @@ const I18N = {
     systemPrompt: "自定义系统提示词（可选）",
     systemPromptHint:
       "自定义对话的系统提示词。留空使用默认提示词；填写后替换默认对话提示词。划词翻译、内部摘要和作者档案使用独立提示词。修改从下一次请求生效。",
+    defaultCitations: "新对话默认标注引用来源",
     showAddText: "在阅读器选择弹窗显示 添加文本",
     showAddTextHint:
       "如果不想在 Zotero 文本选择弹出菜单中显示 添加文本 选项，请关闭此开关。",
@@ -432,6 +433,7 @@ const I18N = {
     systemPrompt: "Custom System Prompt (Optional)",
     systemPromptHint:
       "Customize the chat system prompt. Leave blank to use the default; otherwise replace it. Selection translation, internal summaries, and author profiles use independent prompts. Changes apply to the next request.",
+    defaultCitations: "Cite sources by default in new chats",
     showAddText: 'Show "Add Text" in reader selection popup',
     showAddTextHint:
       "Disable this if you prefer not to show the Add Text option in Zotero's text selection popup menu.",
@@ -600,6 +602,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "自訂系統提示詞（可選）",
     systemPromptHint:
       "自訂對話的系統提示詞。留空使用預設提示詞；填寫後取代預設對話提示詞。劃詞翻譯、內部摘要與作者檔案使用獨立提示詞。修改從下一次請求生效。",
+    defaultCitations: "新對話預設標註引用來源",
     showAddText: "在閱讀器選取文字彈窗中顯示「Add Text」",
     showAddTextHint:
       "若不想在 Zotero 文字選取彈窗中顯示 Add Text 選項，可關閉此項。",
@@ -685,6 +688,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "カスタムシステムプロンプト（任意）",
     systemPromptHint:
       "対話用のシステムプロンプトを設定します。空欄なら既定を使用し、入力すると置き換えます。選択テキストの翻訳、内部要約、著者プロフィールには専用のプロンプトを使用します。変更は次のリクエストから適用されます。",
+    defaultCitations: "新しいチャットで既定で出典を付ける",
     showAddText: "リーダーの選択ポップアップに「Add Text」を表示",
     showAddTextHint:
       "Zotero の文字選択ポップアップに Add Text オプションを表示したくない場合は無効にしてください。",
@@ -769,6 +773,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "사용자 지정 시스템 프롬프트(선택 사항)",
     systemPromptHint:
       "대화 시스템 프롬프트를 설정합니다. 비워 두면 기본값을 사용하고, 입력하면 대체합니다. 선택 텍스트 번역, 내부 요약, 저자 프로필은 별도 프롬프트를 사용합니다. 변경 사항은 다음 요청부터 적용됩니다.",
+    defaultCitations: "새 대화에서 기본으로 출처 표시",
     showAddText: '리더 선택 팝업에 "Add Text" 표시',
     showAddTextHint:
       "Zotero 텍스트 선택 팝업에서 Add Text 옵션을 보이지 않게 하려면 비활성화하세요.",
@@ -854,6 +859,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Invite système personnalisée (facultatif)",
     systemPromptHint:
       "Personnalise l'invite système du dialogue. Laisser vide pour utiliser la valeur par défaut ; sinon, elle est remplacée. La traduction de sélection, les résumés internes et les profils d'auteurs utilisent des invites distinctes. Les modifications s'appliquent à la prochaine requête.",
+    defaultCitations: "Citer les sources par défaut dans les nouvelles conversations",
     showAddText:
       "Afficher « Add Text » dans la fenêtre de sélection du lecteur",
     showAddTextHint:
@@ -938,6 +944,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Benutzerdefinierter System-Prompt (optional)",
     systemPromptHint:
       "Passt den System-Prompt für Chats an. Leer lassen für den Standard, sonst wird er ersetzt. Auswahlübersetzung, interne Zusammenfassungen und Autorenprofile verwenden eigene Prompts. Änderungen gelten ab der nächsten Anfrage.",
+    defaultCitations: "Quellen in neuen Chats standardmäßig angeben",
     showAddText: '"Add Text" im Auswahl-Popup des Readers anzeigen',
     showAddTextHint:
       "Deaktivieren, wenn die Option Add Text im Zotero-Textauswahlmenü nicht angezeigt werden soll.",
@@ -1023,6 +1030,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Prompt de sistema personalizado (opcional)",
     systemPromptHint:
       "Personaliza el prompt de sistema del chat. Déjalo vacío para usar el predeterminado; si escribes uno, lo sustituye. La traducción de selecciones, los resúmenes internos y los perfiles de autores usan prompts independientes. Los cambios se aplican a la siguiente solicitud.",
+    defaultCitations: "Citar las fuentes por defecto en los chats nuevos",
     showAddText: 'Mostrar "Add Text" en el popup de selección del lector',
     showAddTextHint:
       "Desactívalo si no quieres mostrar Add Text en el menú de selección de texto de Zotero.",
@@ -1109,6 +1117,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Пользовательский системный промпт (необязательно)",
     systemPromptHint:
       "Настраивает системный промпт диалога. Пустое поле — промпт по умолчанию; введённый текст заменяет его. Перевод выделенного текста, внутренние сводки и профили авторов используют отдельные промпты. Изменения действуют со следующего запроса.",
+    defaultCitations: "По умолчанию указывать источники в новых чатах",
     showAddText: 'Показывать "Add Text" во всплывающем меню выделения в ридере',
     showAddTextHint:
       "Отключите, если не хотите показывать Add Text в меню выделения текста Zotero.",
@@ -1192,6 +1201,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Prompt de sistema personalizado (opcional)",
     systemPromptHint:
       "Personaliza o prompt de sistema da conversa. Deixe vazio para usar o padrão; caso contrário, ele será substituído. Tradução de seleção, resumos internos e perfis de autores usam prompts independentes. As alterações valem a partir da próxima solicitação.",
+    defaultCitations: "Citar fontes por padrão em novas conversas",
     showAddText: 'Mostrar "Add Text" no popup de seleção do leitor',
     showAddTextHint:
       "Desative se não quiser mostrar Add Text no menu de seleção de texto do Zotero.",
@@ -1279,6 +1289,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "دستور سیستمی دلخواه (اختیاری)",
     systemPromptHint:
       "برای استفاده از دستور پیش‌فرض گفت‌وگو، این قسمت را خالی بگذارید. متنی که وارد کنید از درخواست بعدی جایگزین دستور پیش‌فرض می‌شود. ترجمهٔ متن انتخاب‌شده، خلاصه‌های داخلی و معرفی نویسندگان دستورهای جداگانه‌ای دارند.",
+    defaultCitations: "ذکر منابع به‌طور پیش‌فرض در گفت‌وگوهای جدید",
     showAddText: "نمایش «افزودن متن» هنگام انتخاب متن در نمایشگر سند",
     showAddTextHint:
       "اگر نمی‌خواهید گزینهٔ «افزودن متن» در منوی انتخاب متن Zotero دیده شود، این گزینه را غیرفعال کنید.",
@@ -1360,6 +1371,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "موجه النظام المخصص (اختياري)",
     systemPromptHint:
       "يخصص موجه النظام للمحادثة. اتركه فارغًا لاستخدام الافتراضي؛ وإلا يحل النص محله. تستخدم ترجمة النص المحدد والملخصات الداخلية وملفات المؤلفين موجهات مستقلة. تسري التغييرات بدءًا من الطلب التالي.",
+    defaultCitations: "الاستشهاد بالمصادر افتراضيًا في المحادثات الجديدة",
     showAddText: 'إظهار "Add Text" في نافذة تحديد النص بالقارئ',
     showAddTextHint:
       "عطّل هذا الخيار إذا كنت لا تريد إظهار Add Text في قائمة تحديد النص في Zotero.",
@@ -1441,6 +1453,7 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "कस्टम सिस्टम प्रॉम्प्ट (वैकल्पिक)",
     systemPromptHint:
       "चैट का सिस्टम प्रॉम्प्ट अनुकूलित करें। डिफ़ॉल्ट के लिए खाली छोड़ें; भरा हुआ पाठ उसे बदल देता है। चयनित पाठ का अनुवाद, आंतरिक सारांश और लेखक प्रोफ़ाइल अलग प्रॉम्प्ट का उपयोग करते हैं। बदलाव अगले अनुरोध से लागू होते हैं।",
+    defaultCitations: "नई चैट में डिफ़ॉल्ट रूप से स्रोत उद्धृत करें",
     showAddText: 'Reader selection popup में "Add Text" दिखाएँ',
     showAddTextHint:
       "यदि Zotero के text selection menu में Add Text विकल्प नहीं दिखाना चाहते, तो इसे बंद करें।",
@@ -5218,6 +5231,8 @@ export async function bootstrapSettingTab(
     if (spi) spi.placeholder = L.systemPromptPlaceholder;
     const sph = root.querySelector(`#${config.addonRef}-system-prompt-hint`);
     if (sph) sph.textContent = L.systemPromptHint;
+    const citationsLabel = root.querySelector("#llm-default-citations-label");
+    if (citationsLabel) citationsLabel.textContent = L.defaultCitations;
     const atl = root.querySelector(`#${config.addonRef}-popup-add-text-label`);
     if (atl) atl.textContent = L.showAddText;
     const ath = root.querySelector(`#${config.addonRef}-popup-add-text-hint`);
@@ -6736,6 +6751,8 @@ export async function bootstrapSettingTab(
     renderModels();
     void renderAccounts();
     if (systemPromptInput) systemPromptInput.value = "";
+    setBoolPref("defaultCitationsEnabled", true);
+    defaultCitationsInput.checked = true;
     if (popupInput) popupInput.checked = true;
     if (authorProfilesMenuInput) {
       authorProfilesMenuInput.checked = false;
@@ -7906,7 +7923,17 @@ export async function bootstrapSettingTab(
   webAccessGroup.append(webAccessTitle, webAccessBody);
 
   // ── Final assembly — optimized section order ──
-  basicBody.appendChild(langBox);
+  const defaultCitationsLabel = createEl(doc, "label", "llm-set-radio-label");
+  const defaultCitationsInput = createEl(doc, "input", "llm-set-checkbox");
+  defaultCitationsInput.type = "checkbox";
+  defaultCitationsInput.checked = getBoolPref("defaultCitationsEnabled", true);
+  defaultCitationsInput.addEventListener("change", () =>
+    setBoolPref("defaultCitationsEnabled", defaultCitationsInput.checked),
+  );
+  const defaultCitationsText = createEl(doc, "span", "", L.defaultCitations);
+  defaultCitationsText.id = "llm-default-citations-label";
+  defaultCitationsLabel.append(defaultCitationsInput, defaultCitationsText);
+  basicBody.append(langBox, defaultCitationsLabel);
   basicBox.append(basicTitle, basicBody);
   root.appendChild(basicBox);
   root.appendChild(connectionModeBox);

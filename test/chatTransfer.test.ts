@@ -101,6 +101,7 @@ const item = {
 function use(f: ReturnType<typeof fixture>, user = 123) {
   globals.Zotero = {
     DB: f.api,
+    Prefs: { get: () => undefined },
     Users: { getCurrentUserID: () => user },
     Libraries: { userLibraryID: 1, get: () => ({ libraryType: "user" }) },
     Items: {
@@ -266,6 +267,11 @@ describe("chat archive migration and merging (real SQLite)", function () {
     const repeated = await importChatArchive(JSON.stringify(archive), 1, false);
     assert.equal(repeated.messages, 0);
     assert.equal(repeated.conversations, 0);
+    // This fixture starts with the pre-transfer schema. Apply the later title migration.
+    b.db.exec(
+      `ALTER TABLE ${G} ADD COLUMN title_state TEXT; ALTER TABLE ${P} ADD COLUMN title_state TEXT;
+       ALTER TABLE ${G} ADD COLUMN citations_enabled INTEGER NOT NULL DEFAULT 1; ALTER TABLE ${P} ADD COLUMN citations_enabled INTEGER NOT NULL DEFAULT 1`,
+    );
     const globalKey = await createGlobalConversation(1);
     assert.isAbove(globalKey, key);
     const paperKey = await createPaperConversation(7);

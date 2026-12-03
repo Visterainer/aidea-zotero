@@ -1,3 +1,4 @@
+import type { MentionSnapshot } from "./mentionSources";
 import type {
   EvidenceRef,
   SummaryCheckpoint,
@@ -52,6 +53,7 @@ export interface Message {
   /** @deprecated Reasoning is request-scoped and is no longer persisted. */
   reasoningDetails?: string;
   contextRefs?: {
+    mentions?: MentionSnapshot[];
     baseDocument?: DocumentContextRef;
     basePdf?: {
       itemId: number;

@@ -2392,65 +2392,79 @@
 }
 
 /* Scroll Bottom Button */
-.llm-scroll-bottom-btn {
+.llm-panel .llm-scroll-bottom-btn {
+  appearance: none;
+  box-sizing: border-box;
   position: absolute;
-  bottom: 24px;
+  bottom: 16px;
   left: 50%;
-  width: 36px;
-  height: 36px;
+  --llm-scroll-button-size: 32px;
+  width: var(--llm-scroll-button-size);
+  height: var(--llm-scroll-button-size);
+  /* Zotero's native button rules cap the rendered height on macOS. */
+  min-width: var(--llm-scroll-button-size);
+  min-height: var(--llm-scroll-button-size);
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--llm-ui-border);
   border-radius: 50%;
-  background: #ffffff;
-  border: 1px solid var(--stroke-secondary);
-  color: #000000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: color-mix(in srgb, var(--llm-ui-surface) 50%, transparent);
+  color: var(--llm-ui-text);
+  display: grid;
+  place-items: center;
   cursor: pointer;
   z-index: 10;
   opacity: 0;
-  pointer-events: none;
+  visibility: hidden;
   transition:
     opacity 0.2s ease,
-    transform 0.2s ease;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    transform 0.2s ease,
+    visibility 0.2s;
+  box-shadow: 0 1px 3px
+    color-mix(in srgb, var(--llm-theme-shadow-color, black) 10%, transparent);
   transform: translateX(-50%) translateY(10px);
 }
 
 .llm-scroll-bottom-btn.visible {
+  visibility: visible;
   opacity: 1;
-  pointer-events: auto;
   transform: translateX(-50%) translateY(0);
 }
 
 .llm-scroll-bottom-btn:hover {
-  background: #f1f1f1;
-  color: #000000;
-  border-color: var(--stroke-secondary);
+  background: color-mix(in srgb, var(--llm-ui-surface) 72%, transparent);
+}
+
+.llm-scroll-bottom-btn:focus-visible {
+  outline: 2px solid var(--llm-ui-accent);
+  outline-offset: 2px;
 }
 
 .llm-scroll-bottom-btn::before {
   content: "";
-  display: block;
-  width: 37px;
-  height: 37px;
-  background-color: currentColor;
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2.5' stroke='currentColor'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19.5 13.5 12 21m0 0-7.5-7.5M12 21V3' /%3E%3C/svg%3E");
-  mask-repeat: no-repeat;
-  mask-position: center;
-  mask-size: contain;
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2.5' stroke='currentColor'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19.5 13.5 12 21m0 0-7.5-7.5M12 21V3' /%3E%3C/svg%3E");
-  -webkit-mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  -webkit-mask-size: contain;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v16m-7-7 7 7 7-7'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 
 /* Shortcuts */
+.llm-shortcuts-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px;
+  align-items: start;
+  column-gap: 12px;
+  padding: 6px 0;
+  margin: 4px 0;
+}
+
 .llm-shortcuts {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 8px;
-  padding: 6px 0;
-  margin: 4px 0;
 }
 
 .llm-shortcut-btn {
@@ -5400,6 +5414,15 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   border-color: var(--color-accent);
 }
 
+.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"] .llm-input {
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 8px;
+}
+
+.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"] .llm-input:is(:focus, .llm-input-drop-active) {
+  border-color: color-mix(in srgb, currentColor 48%, transparent);
+}
+
 .llm-input:disabled {
   opacity: 0.6;
 }
@@ -5696,6 +5719,41 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   background: var(--fill-quinary);
   border-color: transparent;
   border-radius: 8px;
+}
+
+.llm-citation-toggle {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 34px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fill-secondary);
+  border: none;
+  border-radius: 8px;
+}
+
+.llm-citation-toggle[aria-pressed="true"] {
+  color: var(--accent-blue, #2863ee);
+}
+
+.llm-citation-toggle:hover:not(:disabled) {
+  background: var(--fill-quinary);
+}
+
+.llm-citation-toggle::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: url("icons/action-citations.svg") center / contain no-repeat;
+}
+
+.llm-citation-toggle[aria-pressed="false"]::before {
+  mask-image: url("icons/action-citations-off.svg");
 }
 
 .llm-send-btn {
@@ -7276,6 +7334,31 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   gap: 2px;
 }
 
+.llm-tr-model-options {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.llm-tr-model-options > .llm-tr-path-block {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.llm-tr-model-options > .llm-tr-path-block:first-child {
+  flex-grow: 2;
+}
+
+.llm-tr-model-options .llm-tr-choice-select {
+  max-block-size: none;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.llm-tr-model-options .llm-tr-dropdown-item {
+  overflow-wrap: anywhere;
+}
+
 /* ── Field Label (small inline label, e.g. for lang selects) ── */
 .llm-tr-field-label {
   font-weight: 500;
@@ -7514,15 +7597,19 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   padding: 2px 0;
 }
 
+.llm-tr-model-options,
+.llm-tr-language-pair {
+  --llm-tr-choice-height: max(28px, calc(var(--llm-fs-12, 12px) * 2.1));
+}
+
 /* Only this row has a middle action. Settings reuses the two-field row. */
 .llm-tr-language-pair {
-  --llm-tr-language-height: max(28px, calc(var(--llm-fs-12, 12px) * 2.1));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--llm-tr-language-height) minmax(
+  grid-template-columns: minmax(0, 1fr) var(--llm-tr-choice-height) minmax(
       0,
       1fr
     );
-  grid-template-rows: auto var(--llm-tr-language-height);
+  grid-template-rows: auto var(--llm-tr-choice-height);
   gap: 3px 6px;
   align-items: stretch;
 }
@@ -7549,7 +7636,8 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   appearance: none;
   margin: 0;
   min-inline-size: 0;
-  block-size: var(--llm-tr-language-height, max(28px, 2.1em));
+  block-size: var(--llm-tr-choice-height, max(28px, 2.1em));
+  font-weight: 600;
   padding-block: 0;
   padding-inline: 8px 24px;
   line-height: 1.3;
@@ -7569,6 +7657,10 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   transform: translateY(-70%) rotate(45deg);
   pointer-events: none;
   color: var(--llm-ui-muted);
+}
+
+.llm-tr-choice.open::after {
+  transform: translateY(-30%) rotate(225deg);
 }
 
 .llm-tr-lang-swap {
@@ -8716,14 +8808,6 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   color: var(--llm-theme-accent, var(--color-accent));
 }
 
-.llm-panel[data-composer-theme-surface="true"] .llm-scroll-bottom-btn {
-  color: var(--llm-theme-chat-fg, var(--fill-primary));
-  background: var(--llm-theme-menu-bg, var(--material-background));
-  border-color: var(--llm-theme-border, var(--stroke-secondary));
-  box-shadow: 0 10px 28px
-    color-mix(in srgb, var(--llm-theme-shadow-color, #000000) 18%, transparent);
-}
-
 .llm-panel[data-composer-theme-surface="true"]
   :is(.llm-messages, .llm-context)::-webkit-scrollbar-thumb {
   background: color-mix(
@@ -9762,4 +9846,44 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
     var(--llm-ui-accent, #287bbd) 18%,
     transparent
   );
+}
+
+.llm-mention-filters,
+.llm-mention-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.llm-mention-filters {
+  padding: 4px;
+}
+.llm-mention-chips:empty {
+  display: none;
+}
+.llm-mention-filter,
+.llm-mention-chip {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+}
+.llm-mention-chip,
+.llm-mention-filter[aria-pressed="true"] {
+  background: var(--fill-quinary);
+}
+.llm-mention-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.llm-mention-snapshot {
+  margin-block: 4px;
+}
+.llm-mention-snapshot > div {
+  white-space: pre-wrap;
+  max-height: 14em;
+  overflow: auto;
 }

@@ -1,3 +1,11 @@
+import {
+  searchMentionSources,
+  snapshotMention,
+  type MentionCandidate,
+  type MentionSource,
+} from "./mentionSources";
+import { resolveInputBudget, estimateTokens } from "../../utils/contextBudget";
+import { getModelContextWindow } from "../../utils/modelContextWindow";
 import { bindChatTransferMenu } from "./chatTransferUI";
 import { exportCitationMarkdown } from "./citations";
 import { createElement } from "../../utils/domHelpers";
@@ -139,6 +147,10 @@ import {
   isChatHistoryClearing,
   cloneActivePathPrefixToConversation,
   createGlobalConversation,
+  citationModeListeners,
+  defaultCitationsEnabled,
+  getConversationCitationsEnabled,
+  setConversationCitationsEnabled,
   createPaperConversation,
   deleteAllGlobalConversationsByLibrary,
   deleteGlobalConversation,
@@ -534,8 +546,78 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     Number.isFinite(conversationKey) && (conversationKey as number) > 0
       ? (conversationKey as number)
       : null;
+  const pendingMentions = new Map<number, MentionSource[]>();
+  const renderMentionChips = () => {
+    const host = body.querySelector<HTMLElement>("#llm-mention-chips");
+    if (!host) return;
+    host.replaceChildren();
+    for (const ref of pendingMentions.get(conversationKey || 0) || []) {
+      const label = `${ref.kind === "chat" ? "💬" : "📝"} ${ref.title}`;
+      const chip = createElement(panelDoc, "button", "llm-mention-chip", {
+        textContent: label + " ×",
+        type: "button",
+        title: `${i18n.delete} · ${label}`,
+      });
+      chip.addEventListener("click", () => {
+        const key = conversationKey || 0;
+        pendingMentions.set(
+          key,
+          (pendingMentions.get(key) || []).filter((m) => m !== ref),
+        );
+        renderMentionChips();
+      });
+      host.appendChild(chip);
+    }
+  };
+  const citationToggle = body.querySelector<HTMLButtonElement>(
+    "#llm-citation-toggle",
+  );
+  let citationRevision = 0;
+  let currentCitationMode: Promise<boolean> | undefined;
+  const showCitationMode = (enabled: boolean) => {
+    if (!citationToggle) return;
+    citationToggle.setAttribute("aria-pressed", String(enabled));
+    citationToggle.setAttribute("aria-label", i18n.showCitations);
+    citationToggle.title = enabled ? i18n.hideCitations : i18n.showCitations;
+  };
+  const syncCitationToggle = async () => {
+    if (!citationToggle) return;
+    const revision = ++citationRevision;
+    citationToggle.disabled = true;
+    currentCitationMode = conversationKey === null ? undefined : getConversationCitationsEnabled(conversationKey);
+    if (!currentCitationMode) return;
+    try {
+      const enabled = await currentCitationMode;
+      if (revision !== citationRevision) return;
+      showCitationMode(enabled);
+      citationToggle.disabled = false;
+    } catch (error) {
+      ztoolkit.log("LLM: failed to read conversation citation setting", error);
+    }
+  };
+  const refreshCitationMode = (key: number) => {
+    if (conversationKey === key) void syncCitationToggle();
+  };
+  citationModeListeners.add(refreshCitationMode);
+  if (citationToggle)
+    citationToggle.onclick = async () => {
+      if (conversationKey === null || citationToggle.disabled) return;
+      const key = conversationKey;
+      const enabled = citationToggle.getAttribute("aria-pressed") !== "true";
+      citationToggle.disabled = true;
+      currentCitationMode = Promise.resolve(enabled);
+      showCitationMode(enabled);
+      try {
+        await setConversationCitationsEnabled(key, enabled);
+      } catch (error) {
+        if (status) setStatus(status, String(error), "error");
+        refreshCitationMode(key);
+      }
+    };
   const syncConversationIdentity = () => {
     conversationKey = item ? getConversationKey(item) : null;
+    syncCitationToggle();
+    renderMentionChips();
     panelRoot.dataset.itemId =
       Number.isFinite(conversationKey) && (conversationKey as number) > 0
         ? `${conversationKey}`
@@ -979,6 +1061,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   panelWin?.addEventListener("resize", onChatScrollHide, { passive: true });
 
   const disposeSelectionPopup = () => {
+    citationModeListeners.delete(refreshCitationMode);
     panelDoc.removeEventListener("mouseup", onPanelMouseUp, true);
     panelDoc.removeEventListener("keyup", onDocKeyUp, true);
     panelRoot.removeEventListener("pointerdown", onPanelPointerDown, true);
@@ -1186,6 +1269,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           );
         } else {
           clearSelectedTextState(textContextKey);
+          pendingMentions.delete(textContextKey);
+          renderMentionChips();
         }
         setSelectedTextExpandedIndex(textContextKey, null);
 
@@ -1296,7 +1381,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         await ensureConversationLoaded(item);
         const conversationKey = getConversationKey(item);
         const history = chatHistory.get(conversationKey) || [];
-        const payload = await buildValidatedChatHistoryNotePayload(history);
+        const payload = await buildValidatedChatHistoryNotePayload(history, true);
         if (!payload.noteText) {
           if (status)
             setStatus(status, getPanelI18n().noChatHistoryDetected, "ready");
@@ -3063,6 +3148,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
 
   const refreshGlobalHistoryHeader = async () => {
+    if (historyMenu?.querySelector(".llm-history-rename-input")) return;
     if (!historyBar || !titleStatic || !item) {
       if (titleStatic) titleStatic.style.display = "";
       if (historyBar) historyBar.style.display = "none";
@@ -3178,6 +3264,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     historyBar.style.display = "inline-flex";
     renderGlobalHistoryMenu();
   };
+
+  body.addEventListener(
+    "aidea-title-updated",
+    () => void refreshGlobalHistoryHeader(),
+    panelDisposeSignal ? { signal: panelDisposeSignal } : undefined,
+  );
 
   const resetComposePreviewUI = () => {
     updatePaperPreviewPreservingScroll();
@@ -3931,6 +4023,24 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     void refreshGlobalHistoryHeader();
   };
 
+  body.addEventListener(
+    "aidea-open-source-chat",
+    (event: Event) => {
+      const { key, libraryID, paper } = (event as CustomEvent).detail;
+      if (isPanelGenerating(body)) {
+        if (status)
+          setStatus(status, i18n.waitForResponseBeforeSwitching, "ready");
+        return;
+      }
+      if (paper) void switchPaperConversation(key);
+      else {
+        item = createGlobalPortalItem(libraryID, key);
+        void switchGlobalConversation(key);
+      }
+    },
+    panelDisposeSignal ? { signal: panelDisposeSignal } : undefined,
+  );
+
   const clearAndRestartPaperConversation = async () => {
     if (!item) return;
     if (isPanelGenerating(body) || historyNewBtn?.disabled) {
@@ -3950,6 +4060,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         const turnCount =
           await getPaperConversationUserTurnCount(currentPaperKey);
         if (turnCount === 0) {
+          await setConversationCitationsEnabled(currentPaperKey, defaultCitationsEnabled());
           // Already an empty conversation — just clear compose state and refocus.
           clearTransientComposeStateForItem(currentItemId, currentPaperKey);
           resetComposePreviewUI();
@@ -4087,6 +4198,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       return;
     }
 
+    if (reuseReason) await setConversationCitationsEnabled(targetConversationKey, defaultCitationsEnabled());
     ztoolkit.log("LLM: + conversation action", {
       libraryID,
       targetConversationKey,
@@ -4824,7 +4936,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       const leftRequiredWidth =
         leftSlotWidths.reduce((sum, width) => sum + width, 0) +
         Math.max(0, leftSlotWidths.length - 1) * leftGap;
-      const rightRequiredWidth = getSendWidth(state.send);
+      const rightRequiredWidth =
+        getSendWidth(state.send) +
+        (citationToggle
+          ? getRenderedWidthPx(citationToggle, 28) +
+            getElementGapPx(actionsRight)
+          : 0);
       const rowGap = getElementGapPx(actionsRow);
       return leftRequiredWidth + rightRequiredWidth + rowGap;
     };
@@ -4979,6 +5096,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     }
 
     refreshActionLayoutForLanguage = () => {
+      syncCitationToggle();
       lastActionLayoutSignature = "";
       applyResponsiveActionButtonsLayout();
     };
@@ -5612,6 +5730,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
 
   type PaperPickerRow =
+    | { kind: "source"; source: MentionCandidate }
     | {
         kind: "paper";
         groupIndex: number;
@@ -5621,6 +5740,13 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         groupIndex: number;
         attachmentIndex: number;
       };
+  type MentionFilter = "all" | "chat" | "paper" | "note";
+  let mentionFilter: MentionFilter = "all";
+  let extraCandidates: MentionCandidate[] = [];
+  let displayedQuery: string | null = null;
+  const filters: MentionFilter[] = ["all", "chat", "paper", "note"];
+  const filterBar = createElement(panelDoc, "div", "llm-mention-filters");
+  paperPicker?.insertBefore(filterBar, paperPickerList);
   let paperPickerGroups: PaperSearchGroupCandidate[] = [];
   let paperPickerExpandedGroupKeys = new Set<number>();
   let paperPickerRows: PaperPickerRow[] = [];
@@ -5650,6 +5776,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     cancelPaperPickerDebounce();
     ++paperPickerRequestSeq;
     explicitPaperQueryStart = null;
+    extraCandidates = [];
+    displayedQuery = null;
+    mentionFilter = "all";
     if (!paperPicker || !paperPickerList) return;
     paperPicker.style.display = "none";
     paperPicker.style.left = "";
@@ -5731,23 +5860,31 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     return paperPickerExpandedGroupKeys.has(getPaperPickerGroupKey(group));
   };
   const rebuildPaperPickerRows = () => {
-    const rows: PaperPickerRow[] = [];
-    paperPickerGroups.forEach((group, groupIndex) => {
-      rows.push({
-        kind: "paper",
-        groupIndex,
+    const groups: { rows: PaperPickerRow[]; related: boolean; date: number }[] =
+      paperPickerGroups.map((group, groupIndex) => {
+        const rows: PaperPickerRow[] = [{ kind: "paper", groupIndex }];
+        if (isPaperPickerGroupExpanded(group)) {
+          group.attachments.forEach((_, attachmentIndex) =>
+            rows.push({ kind: "attachment", groupIndex, attachmentIndex }),
+          );
+        }
+        return {
+          rows,
+          related: group.attachments.some((a) => a.contextItemId === item?.id),
+          date: group.modifiedAt,
+        };
       });
-      if (group.attachments.length <= 1) return;
-      if (!isPaperPickerGroupExpanded(group)) return;
-      group.attachments.forEach((_attachment, attachmentIndex) => {
-        rows.push({
-          kind: "attachment",
-          groupIndex,
-          attachmentIndex,
-        });
+    for (const source of extraCandidates)
+      groups.push({
+        rows: [{ kind: "source", source }],
+        related: source.related,
+        date: source.modified,
       });
-    });
-    paperPickerRows = rows;
+    if (!getActivePaperQuery()?.query)
+      groups.sort(
+        (a, b) => Number(b.related) - Number(a.related) || b.date - a.date,
+      );
+    paperPickerRows = groups.flatMap((g) => g.rows);
     if (!paperPickerRows.length) {
       paperPickerActiveRowIndex = 0;
       return;
@@ -5853,7 +5990,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
   const consumeActivePaperQuery = (): boolean => {
     const token = getActivePaperQuery();
-    if (!token) return false;
+    if (!token || token.query !== displayedQuery) return false;
     const beforeSlash = inputBox.value.slice(0, token.start);
     const afterCaret = inputBox.value.slice(token.caretEnd);
     inputBox.value = `${beforeSlash}${afterCaret}`;
@@ -5891,6 +6028,21 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const selectPaperPickerRowAt = (index: number): boolean => {
     const row = getPaperPickerRowAt(index);
     if (!row) return false;
+    if (row.kind === "source") {
+      if (!conversationKey || !consumeActivePaperQuery()) return false;
+      const refs = pendingMentions.get(conversationKey) || [];
+      if (
+        !refs.some(
+          (m) => m.kind === row.source.kind && m.key === row.source.key,
+        )
+      ) {
+        pendingMentions.set(conversationKey, [...refs, row.source]);
+      }
+      renderMentionChips();
+      closePaperPicker();
+      inputBox.focus({ preventScroll: true });
+      return true;
+    }
     if (row.kind === "attachment") {
       return selectPaperPickerAttachment(
         row.groupIndex,
@@ -5943,7 +6095,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
   const handlePaperPickerArrowLeft = (): boolean => {
     const activeRow = getPaperPickerRowAt(paperPickerActiveRowIndex);
-    if (!activeRow) return false;
+    if (!activeRow || activeRow.kind === "source") return false;
     if (activeRow.kind === "attachment") {
       const parentIndex = findPaperPickerPaperRowIndex(activeRow.groupIndex);
       if (parentIndex >= 0 && parentIndex !== paperPickerActiveRowIndex) {
@@ -5968,20 +6120,27 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     if (!paperPicker || !paperPickerList) return;
     const ownerDoc = body.ownerDocument;
     if (!ownerDoc) return;
-    if (!paperPickerGroups.length) {
-      paperPickerList.innerHTML = "";
-      const empty = createElement(ownerDoc, "div", "llm-paper-picker-empty", {
-        textContent: i18n.noPapersMatched,
-      });
-      paperPickerList.appendChild(empty);
-      showPaperPicker();
-      return;
-    }
     rebuildPaperPickerRows();
+    filterBar.replaceChildren();
+    for (const [i, filter] of filters.entries()) {
+      const btn = createElement(ownerDoc, "button", "llm-mention-filter", {
+        type: "button",
+        textContent: i18n.mentionFilters[i],
+      });
+      btn.setAttribute("aria-pressed", String(filter === mentionFilter));
+      btn.addEventListener("mousedown", (e: Event) => e.preventDefault());
+      btn.addEventListener("click", () => {
+        mentionFilter = filter;
+        displayedQuery = null;
+        inputBox.focus({ preventScroll: true });
+        schedulePaperPickerSearch();
+      });
+      filterBar.appendChild(btn);
+    }
     if (!paperPickerRows.length) {
       paperPickerList.innerHTML = "";
       const empty = createElement(ownerDoc, "div", "llm-paper-picker-empty", {
-        textContent: i18n.noPapersMatched,
+        textContent: i18n.noMentionMatches,
       });
       paperPickerList.appendChild(empty);
       showPaperPicker();
@@ -6005,7 +6164,28 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       );
       option.tabIndex = -1;
 
-      if (row.kind === "paper") {
+      if (row.kind === "source") {
+        const r = row.source;
+        const main = createElement(
+          ownerDoc,
+          "div",
+          "llm-paper-picker-group-row-main",
+        );
+        main.append(
+          createElement(ownerDoc, "span", "llm-paper-picker-title", {
+            textContent: `${r.kind === "chat" ? "💬" : "📝"} ${r.title}`,
+          }),
+          createElement(ownerDoc, "span", "llm-paper-picker-meta", {
+            textContent: [
+              r.detail,
+              r.modified ? new Date(r.modified).toLocaleDateString() : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          }),
+        );
+        option.appendChild(main);
+      } else if (row.kind === "paper") {
         const group = paperPickerGroups[row.groupIndex];
         if (!group) return;
         const isMultiAttachment = group.attachments.length > 1;
@@ -6114,6 +6294,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         if (typeof mouse.button === "number" && mouse.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
+        if (row.kind === "source") {
+          selectPaperPickerRowAt(rowIndex);
+          return;
+        }
         if (row.kind === "paper") {
           paperPickerActiveRowIndex = rowIndex;
           const group = paperPickerGroups[row.groupIndex];
@@ -6170,17 +6354,42 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         closePaperPicker();
         return;
       }
-      const results = await searchPaperCandidates(
-        libraryID,
-        activeQuery.query,
-        null,
-        20,
-      );
+      const searchExtras = async (kind: "chat" | "note") => {
+        if (mentionFilter !== "all" && mentionFilter !== kind) return [];
+        try {
+          return await searchMentionSources(
+            kind,
+            libraryID,
+            conversationKey || 0,
+            kind === "chat" ? item!.id : Number(item!.parentID || item!.id),
+            activeQuery.query,
+          );
+        } catch (err) {
+          if (mentionFilter !== "all") throw err;
+          ztoolkit.log("AIdea: source search unavailable", kind, err);
+          return [];
+        }
+      };
+      const [results, chats, notes] = await Promise.all([
+        mentionFilter === "all" || mentionFilter === "paper"
+          ? searchPaperCandidates(
+              libraryID,
+              activeQuery.query,
+              null,
+              20,
+              item.id,
+            )
+          : [],
+        searchExtras("chat"),
+        searchExtras("note"),
+      ]);
       if (requestId !== paperPickerRequestSeq) return;
       if (!getActivePaperQuery()) {
         closePaperPicker();
         return;
       }
+      displayedQuery = activeQuery.query;
+      extraCandidates = [...chats, ...notes];
       paperPickerGroups = results;
       paperPickerExpandedGroupKeys = new Set<number>();
       if (activeQuery.query) {
@@ -6205,17 +6414,14 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       paperPickerActiveRowIndex = 0;
       renderPaperPicker();
     };
-    const win = body.ownerDocument?.defaultView;
-    if (win) {
-      paperPickerDebounceTimer = win.setTimeout(() => {
-        void runSearch();
-      }, 120);
-    } else {
-      paperPickerDebounceTimer =
-        (setTimeout(() => {
-          void runSearch();
-        }, 120) as unknown as number) || 0;
-    }
+    const win = body.ownerDocument?.defaultView || globalThis;
+    paperPickerDebounceTimer = win.setTimeout(() => {
+      void runSearch().catch((err) => {
+        if (requestId !== paperPickerRequestSeq) return;
+        closePaperPicker();
+        if (status) setStatus(status, String(err), "error");
+      });
+    }, 120) as unknown as number;
   };
 
   if (inputSection && inputBox) {
@@ -6338,12 +6544,44 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   }
 
   const { doSend } = createSendFlowController({
+    getCitationMode: () => currentCitationMode,
     body,
     inputBox,
     isPanelGenerating: () => isPanelGenerating(body),
     getItem: () => item,
     closeSlashMenu,
     closePaperPicker,
+    getMentionSources: (key) => pendingMentions.get(key) || [],
+    prepareMentions: async (
+      refs,
+      question,
+      profile,
+      composedQuestion,
+      imageCount,
+      fileCount,
+    ) => {
+      const available =
+        resolveInputBudget(
+          getModelContextWindow(profile.apiBase, profile.model),
+        ).inputTokens -
+        estimateTokens(composedQuestion) -
+        imageCount * 4096 -
+        fileCount * 8192 -
+        256;
+      const budget =
+        Math.floor(Math.min(6000, available * 0.28) / refs.length) - 64;
+      if (budget < 32)
+        throw new Error(
+          "Insufficient context for selected sources / 所选来源超出上下文预算",
+        );
+      return Promise.all(
+        refs.map((ref) => snapshotMention(ref, question, budget)),
+      );
+    },
+    clearMentions: (key) => {
+      pendingMentions.delete(key);
+      renderMentionChips();
+    },
     getSelectedTextContextEntries,
     getSelectedPaperContexts: (itemId) =>
       normalizePaperContextEntries(selectedPaperContextCache.get(itemId) || []),
@@ -7234,7 +7472,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
 
   if (chatBox) {
-    chatBox.addEventListener("click", (e: Event) => {
+    chatBox.addEventListener("click", async (e: Event) => {
       // Copy code block or math block content
       const blockCopyTarget = (e.target as Element | null)?.closest(
         ".llm-block-copy-btn",
@@ -7305,11 +7543,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         const history = chatHistory.get(key) || [];
         const msg = history[msgIndex];
         if (!msg?.text?.trim()) return;
-        void exportCitationMarkdown(msg.text.trim(), msg.contextRefs?.citations)
-          .then((text) => copyTextToClipboard(body, text))
-          .then(() => {
-            if (status) setStatus(status, getPanelI18n().copied, "ready");
-          });
+        const text = msg.role === "user"
+          ? msg.text.trim()
+          : await exportCitationMarkdown(msg.text.trim(), msg.contextRefs?.citations);
+        if (await copyTextToClipboard(body, text)) {
+          if (status) setStatus(status, getPanelI18n().copied, "ready");
+        }
         return;
       }
 

@@ -57,6 +57,10 @@ export function mapCitationText(
     .join("");
 }
 
+export function withoutCitations(text: string): string {
+  return mapCitationText(text, () => "");
+}
+
 export function citedEvidence(
   text: string,
   refs: EvidenceRef[] = [],
@@ -76,6 +80,8 @@ export function citationLabel(ref: EvidenceRef, compact = false): string {
   const fullTitle = ref.title.replace(/[[\]\\\r\n]/g, " ");
   const title =
     compact && fullTitle.length > 32 ? `${fullTitle.slice(0, 31)}…` : fullTitle;
+  if (ref.mention)
+    return `${ref.mention.kind === "chat" ? "💬" : "📝"} ${title}`;
   if (ref.kind === "web" || ref.url) {
     const sourceTag = (ref.domain || ref.source || "")
       .replace(/[[\]\\\r\n]/g, " ")
@@ -90,6 +96,7 @@ export function citationLabel(ref: EvidenceRef, compact = false): string {
 }
 
 export function citationSourceUrl(ref: EvidenceRef): string | undefined {
+  if (ref.mention?.kind === "chat") return undefined;
   if (ref.url && /^https?:\/\//i.test(ref.url)) return ref.url;
   if (!ref.itemKey) return undefined;
   const scope =
@@ -132,6 +139,10 @@ export function citationMarkdown(
 }
 
 export async function navigateCitation(ref: EvidenceRef): Promise<void> {
+  if (ref.mention) {
+    const { openMention } = await import("./openMention");
+    return openMention(ref.mention);
+  }
   if (ref.url && /^https?:\/\//i.test(ref.url)) {
     (Zotero as unknown as { launchURL?: (url: string) => void }).launchURL?.(
       ref.url,
