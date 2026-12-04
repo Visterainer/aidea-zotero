@@ -144,7 +144,10 @@ describe("chat request lifetime and stream persistence", function () {
   it("uses the configured default for new chats and stores each chat independently", async function () {
     db.exec(`ALTER TABLE zotero_ai_global_conversations ADD COLUMN library_id INTEGER;
       ALTER TABLE zotero_ai_paper_conversations ADD COLUMN parent_item_id INTEGER;`);
-    for (const table of ["zotero_ai_global_conversations", "zotero_ai_paper_conversations"]) {
+    for (const table of [
+      "zotero_ai_global_conversations",
+      "zotero_ai_paper_conversations",
+    ]) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN title TEXT;
         ALTER TABLE ${table} ADD COLUMN title_state TEXT;
         ALTER TABLE ${table} ADD COLUMN created_at INTEGER`);
@@ -154,7 +157,10 @@ describe("chat request lifetime and stream persistence", function () {
     await setConversationCitationsEnabled(a, false);
     const b = await createPaperConversation(7);
     assert.isTrue(await getConversationCitationsEnabled(b));
-    globals.Zotero.Prefs.set("extensions.zotero.aidea.defaultCitationsEnabled", false);
+    globals.Zotero.Prefs.set(
+      "extensions.zotero.aidea.defaultCitationsEnabled",
+      false,
+    );
     const c = await createGlobalConversation(1);
     const d = await createPaperConversation(7);
     assert.isFalse(await getConversationCitationsEnabled(c));
@@ -162,17 +168,22 @@ describe("chat request lifetime and stream persistence", function () {
     assert.isTrue(await getConversationCitationsEnabled(b));
     await setConversationCitationsEnabled(d, true);
     assert.isFalse(await getConversationCitationsEnabled(a));
-    assert.isFalse(await getConversationCitationsEnabled(await createGlobalConversation(1)));
+    assert.isFalse(
+      await getConversationCitationsEnabled(await createGlobalConversation(1)),
+    );
   });
 
   it("freezes citation mode on send and uses the new mode for a retry", async function () {
-    db.prepare("INSERT INTO zotero_ai_global_conversations(conversation_key) VALUES (?)").run(key);
+    db.prepare(
+      "INSERT INTO zotero_ai_global_conversations(conversation_key) VALUES (?)",
+    ).run(key);
     const policies: boolean[] = [];
     globals.fetch = async (_url: string, opts: RequestInit) => {
       const payload = JSON.parse(String(opts.body));
       const policy = payload.messages[0].content;
       policies.push(!policy.includes("Omit source annotations"));
-      if (policies.length === 1) await setConversationCitationsEnabled(key, false);
+      if (policies.length === 1)
+        await setConversationCitationsEnabled(key, false);
       return sse("Claim [[cite:e1]]");
     };
     await send("First");

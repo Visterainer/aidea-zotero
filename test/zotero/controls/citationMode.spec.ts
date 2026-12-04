@@ -10,7 +10,9 @@ import {
 // The live plugin caches visited chats. Keep their keys allocated until every
 // suite finishes so unrelated fixtures cannot reuse a cached key.
 const fixtureKeys: number[] = [];
-after(async () => {
+
+// eslint-disable-next-line mocha/no-top-level-hooks -- Release shared chat keys after all suites.
+after(async function () {
   for (const key of fixtureKeys) await deleteGlobalConversation(key);
 });
 

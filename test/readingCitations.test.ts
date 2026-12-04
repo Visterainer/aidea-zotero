@@ -22,7 +22,11 @@ import {
   retrievalQuestion,
   CITATION_GUIDANCE,
 } from "../src/modules/contextPanel/document/readingContext";
-import { CITATIONS_ON, CITATIONS_OFF, resolveSystemPrompt } from "../src/utils/llmPrompts";
+import {
+  CITATIONS_ON,
+  CITATIONS_OFF,
+  resolveSystemPrompt,
+} from "../src/utils/llmPrompts";
 import { formatRelevantMemoriesContext } from "../src/utils/memoryStore";
 import {
   citationMarkdown,
@@ -617,9 +621,22 @@ describe("reading context and citations", function () {
       "See [paper](https://example.org) [[cite:e1]] and `[[cite:e1]]`.";
     const messages: Message[] = [
       { role: "user", text: "Explain [[cite:e1]]", timestamp: 1 },
-      { role: "assistant", text, timestamp: 2, contextRefs: {
-        citations: [{ id: "e1", title: "Source", itemId: 1, text: "Evidence", itemKey: "KEY1" }],
-      } },
+      {
+        role: "assistant",
+        text,
+        timestamp: 2,
+        contextRefs: {
+          citations: [
+            {
+              id: "e1",
+              title: "Source",
+              itemId: 1,
+              text: "Evidence",
+              itemKey: "KEY1",
+            },
+          ],
+        },
+      },
       { role: "assistant", text: "A later plain answer.", timestamp: 3 },
     ];
     const { noteText } = buildChatHistoryNotePayload(messages, true);

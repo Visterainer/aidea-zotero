@@ -4,7 +4,7 @@ import { getPanelLang, type PanelLang } from "./contextPanel/i18n";
 import { getUiLanguageOption } from "./contextPanel/languages";
 import { applyCurrentThemeToRoot } from "./contextPanel/theme";
 
-export const NOTICE_ID = "v4.1.1-windows-translation-v1";
+export const NOTICE_ID = "v4.2.0-chat-citations-v1";
 const NOTICE_PREF = `${config.prefsPrefix}.updateNoticeSeen`;
 
 type UpdateNoticeCopy = {
@@ -1263,16 +1263,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
   {
     "en-US": {
       eyebrow: "Update",
-      title: "AIdea v4.1.1 · PDF translation on Windows",
-      lead: "Updating the PDF translation environment could fail during the final check on Windows. This release fixes that check.",
+      title: "AIdea v4.2.0 · Chat citations and history",
+      lead: "Choose whether your next answer includes source citations, and bring earlier conversations into the current discussion.",
       alsoLabel: "This update includes",
       alsoItems: [
         {
-          label: "Retry setup",
-          text: "Open the Translate tab and select Install/Update Translation Environment.",
+          label: "Toggle citations in any chat",
+          text: "Click the quotation-mark button at the top right of the composer. With citations off, AIdea can still read the full text and will omit citation markers from subsequent answers. Earlier answers keep their original citations, including when copied.",
+        },
+        {
+          label: "Mention papers and chats with @",
+          text: "Type @ to select a paper or a past conversation, including chats associated with other Zotero items.",
+        },
+        {
+          label: "Automatic chat titles",
+          text: "AIdea generates a title once, after the first reply. You can rename the chat at any time.",
+        },
+        {
+          label: "Easier access to translation controls",
+          text: "The model and reasoning effort selectors now share a row. The translation environment setup, translate, and clear cache buttons remain available when the execution section is collapsed.",
         },
       ],
-      note: "Restart Zotero after updating.",
+      note: "Citations are on by default for new chats. You can change this in AIdea settings. The new default applies only to chats created afterward.",
       confirm: "Got it",
       close: "Close update notice",
       exampleLabel: "",
@@ -1280,16 +1292,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "zh-CN": {
       eyebrow: "更新提示",
-      title: "AIdea v4.1.1 · Windows PDF 翻译",
-      lead: "修复了 Windows 上安装或更新 PDF 翻译环境时，最后一步验证可能失败的问题。",
+      title: "AIdea v4.2.0 · 对话引用与历史记录",
+      lead: "现在可以决定下一条回答是否标注来源，也可以把以前的对话带入当前讨论。",
       alsoLabel: "本次更新",
       alsoItems: [
         {
-          label: "重新验证",
-          text: "打开「翻译」标签页，点击「安装/更新翻译环境」。",
+          label: "按需引用来源",
+          text: "点击输入框右上方的引号，即可在当前对话中切换。关闭后，AI 仍能读取全文，后续回答省略引用标记。已有回答保留原样，复制时保留该条回答原有的引用。",
+        },
+        {
+          label: "用 @ 引用文献和聊天",
+          text: "在输入框键入 @，即可选择文献或历史对话，也可以引用其他文献条目下的聊天记录。",
+        },
+        {
+          label: "自动命名对话",
+          text: "首轮回复后，AI 会生成一次标题。你可以随时手动改名。",
+        },
+        {
+          label: "翻译操作更方便",
+          text: "模型和思考强度可在同一行选择。折叠「执行」区域后，安装或更新翻译环境、翻译和清除缓存三个按钮仍可使用。",
         },
       ],
-      note: "更新后请重启 Zotero。",
+      note: "新对话默认开启引用。你可以在 AIdea 设置中更改这个默认值，它只影响之后新建的对话。",
       confirm: "知道了",
       close: "关闭更新提示",
       exampleLabel: "",
@@ -1297,16 +1321,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "zh-TW": {
       eyebrow: "更新提示",
-      title: "AIdea v4.1.1 · Windows PDF 翻譯",
-      lead: "修正了在 Windows 上安裝或更新 PDF 翻譯環境時，最後一步驗證可能失敗的問題。",
+      title: "AIdea v4.2.0 · 對話引用與歷史紀錄",
+      lead: "現在可以決定下一則回覆是否標註來源，也可以將先前的對話帶入目前的討論。",
       alsoLabel: "本次更新",
       alsoItems: [
         {
-          label: "重新驗證",
-          text: "開啟「翻譯」分頁，點選「安裝/更新翻譯環境」。",
+          label: "依需要標註來源",
+          text: "點選輸入框右上方的引號，即可在目前的對話中切換。關閉後，AI 仍能讀取全文，後續回覆會省略引用標記。先前的回覆及其複製內容會保留原有的引用。",
+        },
+        {
+          label: "用 @ 引用文獻和對話",
+          text: "在輸入框輸入 @，即可選擇文獻或歷史對話，也可以引用其他 Zotero 文獻項目下的對話。",
+        },
+        {
+          label: "自動命名對話",
+          text: "AI 會在首次回覆後產生一次標題。你可以隨時重新命名。",
+        },
+        {
+          label: "更方便的翻譯操作",
+          text: "模型與推理強度可在同一列選擇。收合「執行」區域後，仍可安裝或更新翻譯環境、執行翻譯和清除快取。",
         },
       ],
-      note: "更新後請重新啟動 Zotero。",
+      note: "新對話預設開啟引用。你可以在 AIdea 設定中更改預設值，變更只會套用到之後建立的對話。",
       confirm: "知道了",
       close: "關閉更新提示",
       exampleLabel: "",
@@ -1314,16 +1350,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ja-JP": {
       eyebrow: "更新のお知らせ",
-      title: "AIdea v4.1.1 · Windows での PDF 翻訳",
-      lead: "Windows で PDF 翻訳環境をインストールまたは更新すると、最後の検証で失敗することがある問題を修正しました。",
+      title: "AIdea v4.2.0 · チャットの出典と履歴",
+      lead: "次の回答に出典を表示するかを選べるようになりました。過去のチャットも現在の会話で参照できます。",
       alsoLabel: "今回の更新",
       alsoItems: [
         {
-          label: "設定を再試行",
-          text: "翻訳タブを開き、翻訳環境のインストール・更新を選択してください。",
+          label: "チャットごとに出典を切り替え",
+          text: "入力欄の右上にある引用符をクリックします。オフにしても AIdea は全文を読み、以降の回答では出典の表示を省きます。過去の回答の出典は、コピーした場合もそのまま残ります。",
+        },
+        {
+          label: "@ で文献やチャットを参照",
+          text: "@ を入力すると文献や過去のチャットを選べます。他の Zotero アイテムのチャットも参照できます。",
+        },
+        {
+          label: "チャットのタイトルを自動生成",
+          text: "最初の回答後に一度だけタイトルを生成します。いつでも自分で変更できます。",
+        },
+        {
+          label: "翻訳操作を一か所に",
+          text: "モデルと推論の強度を同じ行で選べます。実行欄を折りたたんでも、翻訳環境のインストール・更新、翻訳、キャッシュの消去を利用できます。",
         },
       ],
-      note: "更新後は Zotero を再起動してください。",
+      note: "新しいチャットでは出典が初期設定でオンになります。AIdea の設定で変更すると、その後に作成したチャットにだけ適用されます。",
       confirm: "了解",
       close: "更新のお知らせを閉じる",
       exampleLabel: "",
@@ -1331,16 +1379,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ko-KR": {
       eyebrow: "업데이트 안내",
-      title: "AIdea v4.1.1 · Windows PDF 번역",
-      lead: "Windows에서 PDF 번역 환경을 설치하거나 업데이트할 때 마지막 검증 단계가 실패하던 문제를 수정했습니다.",
+      title: "AIdea v4.2.0 · 대화 출처와 기록",
+      lead: "다음 답변에 출처를 표시할지 선택하고 이전 대화를 현재 대화에서 참조할 수 있습니다.",
       alsoLabel: "이번 업데이트",
       alsoItems: [
         {
-          label: "설치 다시 시도",
-          text: "번역 탭을 열고 번역 환경 설치/업데이트를 선택하세요.",
+          label: "대화 중 출처 표시 전환",
+          text: "입력란 오른쪽 위의 따옴표를 누르세요. 끄더라도 AIdea는 전문을 읽으며 이후 답변에서 출처 표시를 생략합니다. 이전 답변은 복사할 때도 원래 출처를 유지합니다.",
+        },
+        {
+          label: "@로 문헌과 대화 참조",
+          text: "@를 입력해 문헌이나 이전 대화를 선택하세요. 다른 Zotero 항목의 대화도 참조할 수 있습니다.",
+        },
+        {
+          label: "대화 제목 자동 생성",
+          text: "첫 답변 후 제목을 한 번 생성합니다. 언제든지 직접 변경할 수 있습니다.",
+        },
+        {
+          label: "더 편리한 번역 조작",
+          text: "모델과 추론 강도를 같은 줄에서 선택할 수 있습니다. 실행 영역을 접어도 번역 환경 설치 및 업데이트, 번역, 캐시 지우기 버튼을 사용할 수 있습니다.",
         },
       ],
-      note: "업데이트 후 Zotero를 다시 시작하세요.",
+      note: "새 대화에는 출처 표시가 기본으로 켜져 있습니다. AIdea 설정에서 기본값을 변경하면 이후에 만든 대화에만 적용됩니다.",
       confirm: "확인",
       close: "업데이트 안내 닫기",
       exampleLabel: "",
@@ -1348,16 +1408,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "fr-FR": {
       eyebrow: "Mise à jour",
-      title: "AIdea v4.1.1 · Traduction de PDF sous Windows",
-      lead: "La vérification finale pouvait échouer lors de l’installation ou de la mise à jour de l’environnement de traduction de PDF sous Windows. Ce problème est corrigé.",
+      title: "AIdea v4.2.0 · Citations et historique des discussions",
+      lead: "Choisissez si la prochaine réponse doit citer ses sources et reprenez une discussion antérieure dans la conversation en cours.",
       alsoLabel: "Cette mise à jour comprend",
       alsoItems: [
         {
-          label: "Relancer la configuration",
-          text: "Ouvrez l’onglet de traduction et lancez l’installation ou la mise à jour de l’environnement.",
+          label: "Activer les citations dans une discussion",
+          text: "Cliquez sur les guillemets en haut à droite de la zone de saisie. Si vous désactivez les citations, AIdea lit toujours le texte intégral et omet les références dans les réponses suivantes. Les réponses précédentes conservent leurs citations, même à la copie.",
+        },
+        {
+          label: "Mentionner un article ou une discussion avec @",
+          text: "Saisissez @ pour choisir un article ou une discussion, y compris une conversation associée à un autre document Zotero.",
+        },
+        {
+          label: "Nommer les discussions automatiquement",
+          text: "AIdea génère un titre une seule fois, après la première réponse. Vous pouvez le modifier à tout moment.",
+        },
+        {
+          label: "Accéder aux commandes de traduction",
+          text: "Le modèle et l’effort de raisonnement se règlent sur la même ligne. Même si vous repliez la section d’exécution, vous pouvez installer ou mettre à jour l’environnement de traduction, traduire et vider le cache.",
         },
       ],
-      note: "Redémarrez Zotero après la mise à jour.",
+      note: "Les citations sont activées par défaut dans les nouvelles discussions. Vous pouvez changer ce réglage dans AIdea. Il s’applique uniquement aux discussions créées ensuite.",
       confirm: "Compris",
       close: "Fermer l’avis de mise à jour",
       exampleLabel: "",
@@ -1365,16 +1437,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "de-DE": {
       eyebrow: "Update",
-      title: "AIdea v4.1.1 · PDF-Übersetzung unter Windows",
-      lead: "Bei der Installation oder Aktualisierung der PDF-Übersetzungsumgebung unter Windows konnte die abschließende Prüfung fehlschlagen. Dieser Fehler wurde behoben.",
+      title: "AIdea v4.2.0 · Quellenangaben und Chatverlauf",
+      lead: "Wählen Sie, ob die nächste Antwort Quellen nennt, und beziehen Sie frühere Chats in das aktuelle Gespräch ein.",
       alsoLabel: "Dieses Update enthält",
       alsoItems: [
         {
-          label: "Einrichtung erneut starten",
-          text: "Öffnen Sie den Übersetzungsreiter und starten Sie die Installation oder Aktualisierung der Übersetzungsumgebung.",
+          label: "Quellenangaben im Chat umschalten",
+          text: "Klicken Sie auf die Anführungszeichen oben rechts im Eingabefeld. Bei ausgeschalteten Quellenangaben liest AIdea weiterhin den Volltext und lässt die Verweise in künftigen Antworten weg. Frühere Antworten behalten ihre Quellenangaben auch beim Kopieren.",
+        },
+        {
+          label: "Mit @ auf Literatur und Chats verweisen",
+          text: "Geben Sie @ ein, um einen Titel oder einen früheren Chat auszuwählen. Dazu gehören auch Chats zu anderen Zotero-Einträgen.",
+        },
+        {
+          label: "Automatische Chat-Titel",
+          text: "AIdea erstellt den Titel einmalig nach der ersten Antwort. Sie können ihn jederzeit ändern.",
+        },
+        {
+          label: "Übersetzungsfunktionen leichter erreichen",
+          text: "Modell und Denkaufwand lassen sich in derselben Zeile wählen. Auch bei eingeklapptem Ausführungsbereich können Sie die Übersetzungsumgebung installieren oder aktualisieren, übersetzen und den Cache leeren.",
         },
       ],
-      note: "Starten Sie Zotero nach dem Update neu.",
+      note: "Quellenangaben sind für neue Chats standardmäßig aktiviert. Änderungen dieser Vorgabe in den AIdea-Einstellungen gelten nur für anschließend erstellte Chats.",
       confirm: "Verstanden",
       close: "Update-Hinweis schließen",
       exampleLabel: "",
@@ -1382,16 +1466,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "es-ES": {
       eyebrow: "Actualización",
-      title: "AIdea v4.1.1 · Traducción de PDF en Windows",
-      lead: "Se ha corregido un fallo en la comprobación final al instalar o actualizar el entorno de traducción de PDF en Windows.",
+      title: "AIdea v4.2.0 · Citas e historial de conversaciones",
+      lead: "Elige si la próxima respuesta incluye citas y retoma conversaciones anteriores en el chat actual.",
       alsoLabel: "Esta actualización incluye",
       alsoItems: [
         {
-          label: "Reintentar la instalación",
-          text: "Abra la pestaña de traducción y seleccione la opción para instalar o actualizar el entorno.",
+          label: "Activar o desactivar las citas",
+          text: "Pulsa las comillas en la parte superior derecha del cuadro de texto. Al desactivar las citas, AIdea sigue leyendo el texto completo y omite las referencias en las respuestas siguientes. Las anteriores conservan sus citas, incluso al copiarlas.",
+        },
+        {
+          label: "Mencionar artículos y chats con @",
+          text: "Escribe @ para elegir un artículo o una conversación anterior, incluidos los chats asociados a otros elementos de Zotero.",
+        },
+        {
+          label: "Títulos automáticos",
+          text: "AIdea genera el título una sola vez, tras la primera respuesta. Puedes cambiarlo en cualquier momento.",
+        },
+        {
+          label: "Acceso a las opciones de traducción",
+          text: "El modelo y el esfuerzo de razonamiento se eligen en la misma fila. Aunque contraigas la sección de ejecución, puedes instalar o actualizar el entorno de traducción, traducir y vaciar la caché.",
         },
       ],
-      note: "Reinicia Zotero tras actualizar.",
+      note: "Las citas están activadas por defecto en los chats nuevos. Puedes cambiar esta opción en los ajustes de AIdea. El cambio solo afecta a los chats que crees después.",
       confirm: "Entendido",
       close: "Cerrar aviso de actualización",
       exampleLabel: "",
@@ -1399,16 +1495,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ru-RU": {
       eyebrow: "Обновление",
-      title: "AIdea v4.1.1 · Перевод PDF в Windows",
-      lead: "Исправлена ошибка, из-за которой установка или обновление среды перевода PDF в Windows могли завершаться сбоем на этапе проверки.",
+      title: "AIdea v4.2.0 · Ссылки на источники и история чатов",
+      lead: "Выберите, нужны ли ссылки на источники в следующем ответе, и используйте прошлые чаты в текущем обсуждении.",
       alsoLabel: "В этом обновлении",
       alsoItems: [
         {
-          label: "Повторная установка",
-          text: "Откройте вкладку перевода и запустите установку или обновление среды перевода.",
+          label: "Управление ссылками в чате",
+          text: "Нажмите значок кавычек в правом верхнем углу поля ввода. Даже при отключённых ссылках AIdea читает полный текст, а в следующих ответах опускает ссылки. В прежних ответах ссылки сохраняются, в том числе при копировании.",
+        },
+        {
+          label: "Упоминание публикаций и чатов через @",
+          text: "Введите @, чтобы выбрать публикацию или прошлый чат, в том числе беседу, связанную с другой записью Zotero.",
+        },
+        {
+          label: "Автоматические названия чатов",
+          text: "AIdea создаёт название один раз после первого ответа. Его можно изменить в любой момент.",
+        },
+        {
+          label: "Удобный доступ к переводу",
+          text: "Модель и интенсивность рассуждения можно выбрать в одной строке. Даже если свернуть раздел выполнения, останутся доступны установка и обновление среды перевода, перевод и очистка кэша.",
         },
       ],
-      note: "После обновления перезапустите Zotero.",
+      note: "В новых чатах ссылки включены по умолчанию. Изменить это можно в настройках AIdea. Новое значение действует только для чатов, созданных после изменения.",
       confirm: "Понятно",
       close: "Закрыть уведомление",
       exampleLabel: "",
@@ -1416,16 +1524,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "pt-BR": {
       eyebrow: "Atualização",
-      title: "AIdea v4.1.1 · Tradução de PDF no Windows",
-      lead: "Corrigimos uma falha na verificação final ao instalar ou atualizar o ambiente de tradução de PDF no Windows.",
+      title: "AIdea v4.2.0 · Citações e histórico de conversas",
+      lead: "Escolha se a próxima resposta deve citar as fontes e use conversas anteriores na discussão atual.",
       alsoLabel: "Esta atualização inclui",
       alsoItems: [
         {
-          label: "Tentar novamente",
-          text: "Abra a aba de tradução e selecione a opção para instalar ou atualizar o ambiente.",
+          label: "Ative ou desative as citações",
+          text: "Clique nas aspas no canto superior direito da caixa de mensagem. Com as citações desativadas, o AIdea continua lendo o texto completo e omite as referências nas próximas respostas. As respostas anteriores mantêm as citações, inclusive ao serem copiadas.",
+        },
+        {
+          label: "Mencione artigos e conversas com @",
+          text: "Digite @ para escolher um artigo ou uma conversa anterior, inclusive de outros itens do Zotero.",
+        },
+        {
+          label: "Títulos automáticos",
+          text: "O AIdea gera o título uma única vez, após a primeira resposta. Você pode alterá-lo quando quiser.",
+        },
+        {
+          label: "Acesso aos controles de tradução",
+          text: "O modelo e o esforço de raciocínio ficam na mesma linha. Mesmo com a seção de execução recolhida, você pode instalar ou atualizar o ambiente de tradução, traduzir e limpar o cache.",
         },
       ],
-      note: "Reinicie o Zotero após a atualização.",
+      note: "As citações vêm ativadas nas novas conversas. Você pode mudar esse padrão nas configurações do AIdea. A mudança vale apenas para as conversas criadas depois.",
       confirm: "Entendi",
       close: "Fechar aviso de atualização",
       exampleLabel: "",
@@ -1433,16 +1553,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "fa-IR": {
       eyebrow: "به‌روزرسانی",
-      title: "AIdea v4.1.1 · ترجمهٔ PDF در ویندوز",
-      lead: "مشکلی که گاهی باعث شکست بررسی نهایی هنگام نصب یا به‌روزرسانی محیط ترجمهٔ PDF در Windows می‌شد، برطرف شد.",
+      title: "AIdea v4.2.0 · ارجاع‌ها و سابقهٔ گفت‌وگو",
+      lead: "تعیین کنید که پاسخ بعدی منبع داشته باشد و در بحث کنونی به گفت‌وگوهای پیشین ارجاع دهید.",
       alsoLabel: "در این نسخه",
       alsoItems: [
         {
-          label: "تلاش دوباره",
-          text: "زبانهٔ ترجمه را باز کنید و گزینهٔ نصب یا به‌روزرسانی محیط ترجمه را انتخاب کنید.",
+          label: "تغییر نمایش ارجاع‌ها در هر گفت‌وگو",
+          text: "روی علامت نقل‌قول در گوشهٔ بالای سمت راست کادر پیام کلیک کنید. با خاموش کردن این گزینه، AIdea همچنان متن کامل را می‌خواند و در پاسخ‌های بعدی نشانه‌های ارجاع را نمی‌آورد. ارجاع‌های پاسخ‌های قبلی حتی هنگام کپی کردن حفظ می‌شوند.",
+        },
+        {
+          label: "ارجاع به مقاله‌ها و گفت‌وگوها با @",
+          text: "با وارد کردن @ می‌توانید مقاله یا گفت‌وگویی پیشین را انتخاب کنید، حتی اگر گفت‌وگو مربوط به مدخل دیگری در Zotero باشد.",
+        },
+        {
+          label: "عنوان خودکار گفت‌وگو",
+          text: "AIdea پس از نخستین پاسخ فقط یک بار عنوان می‌سازد. هر زمان بخواهید می‌توانید آن را تغییر دهید.",
+        },
+        {
+          label: "دسترسی آسان‌تر به ابزارهای ترجمه",
+          text: "مدل و میزان تلاش برای استدلال در یک ردیف انتخاب می‌شوند. با جمع کردن بخش اجرا نیز می‌توانید محیط ترجمه را نصب یا به‌روز کنید، ترجمه را اجرا کنید و حافظهٔ نهان را پاک کنید.",
         },
       ],
-      note: "پس از به‌روزرسانی، Zotero را دوباره راه‌اندازی کنید.",
+      note: "ارجاع‌ها برای گفت‌وگوهای جدید به‌طور پیش‌فرض روشن‌اند. می‌توانید این گزینه را در تنظیمات AIdea تغییر دهید. مقدار جدید فقط برای گفت‌وگوهایی است که پس از آن ایجاد می‌کنید.",
       confirm: "متوجه شدم",
       close: "بستن پیام به‌روزرسانی",
       exampleLabel: "",
@@ -1450,16 +1582,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "ar-SA": {
       eyebrow: "تحديث",
-      title: "AIdea v4.1.1 · ترجمة ملفات PDF على Windows",
-      lead: "أُصلح خلل كان يؤدي أحيانًا إلى فشل التحقق النهائي عند تثبيت بيئة ترجمة ملفات PDF أو تحديثها على Windows.",
+      title: "AIdea v4.2.0 · الاستشهادات وسجل المحادثات",
+      lead: "اختر ما إذا كان الرد التالي سيذكر مصادره، واستعن بمحادثات سابقة في النقاش الحالي.",
       alsoLabel: "يتضمن هذا التحديث",
       alsoItems: [
         {
-          label: "إعادة المحاولة",
-          text: "افتح علامة تبويب الترجمة واختر تثبيت بيئة الترجمة أو تحديثها.",
+          label: "تبديل الاستشهادات أثناء المحادثة",
+          text: "انقر على علامة الاقتباس أعلى يمين مربع الكتابة. عند تعطيل الاستشهادات يظل AIdea يقرأ النص الكامل ويحذف علامات الاستشهاد من الردود التالية. تحتفظ الردود السابقة باستشهاداتها حتى عند نسخها.",
+        },
+        {
+          label: "الإشارة إلى الأبحاث والمحادثات باستخدام @",
+          text: "اكتب @ لاختيار بحث أو محادثة سابقة، بما في ذلك المحادثات المرتبطة بعناصر أخرى في Zotero.",
+        },
+        {
+          label: "عناوين تلقائية للمحادثات",
+          text: "ينشئ AIdea العنوان مرة واحدة بعد الرد الأول. ويمكنك تغييره في أي وقت.",
+        },
+        {
+          label: "سهولة الوصول إلى أدوات الترجمة",
+          text: "يمكن اختيار النموذج ومستوى الاستدلال في الصف نفسه. تظل أزرار تثبيت بيئة الترجمة أو تحديثها، والترجمة، ومسح ذاكرة التخزين المؤقت متاحة عند طي قسم التنفيذ.",
         },
       ],
-      note: "أعد تشغيل Zotero بعد التحديث.",
+      note: "الاستشهادات مفعّلة افتراضيًا للمحادثات الجديدة. يمكنك تغيير هذا الخيار في إعدادات AIdea، ويسري التغيير فقط على المحادثات التي تنشئها بعد ذلك.",
       confirm: "فهمت",
       close: "إغلاق إشعار التحديث",
       exampleLabel: "",
@@ -1467,16 +1611,28 @@ export const CURRENT_UPDATE_NOTICE_COPIES: Record<PanelLang, UpdateNoticeCopy> =
     },
     "hi-IN": {
       eyebrow: "अपडेट",
-      title: "AIdea v4.1.1 · Windows पर PDF अनुवाद",
-      lead: "Windows पर PDF अनुवाद परिवेश को इंस्टॉल या अपडेट करते समय अंतिम जाँच कभी-कभी विफल हो जाती थी। इस समस्या को ठीक कर दिया गया है।",
+      title: "AIdea v4.2.0 · चैट में स्रोत और पिछली बातचीत",
+      lead: "चुनें कि अगले उत्तर में स्रोत दिखें या नहीं। आप पिछली बातचीत को भी मौजूदा चर्चा में शामिल कर सकते हैं।",
       alsoLabel: "इस अपडेट में",
       alsoItems: [
         {
-          label: "सेटअप फिर से चलाएँ",
-          text: "अनुवाद टैब खोलें और अनुवाद परिवेश को इंस्टॉल या अपडेट करने का विकल्प चुनें।",
+          label: "चैट में स्रोत चालू या बंद करें",
+          text: "संदेश बॉक्स के ऊपर दाईं ओर उद्धरण चिह्न पर क्लिक करें। स्रोत बंद होने पर भी AIdea पूरा पाठ पढ़ता है और अगले उत्तरों में स्रोत चिह्न नहीं दिखाता। पुराने उत्तरों के स्रोत कॉपी करने पर भी बने रहते हैं।",
+        },
+        {
+          label: "@ से लेख या चैट का संदर्भ दें",
+          text: "लेख या पिछली बातचीत चुनने के लिए @ लिखें। आप Zotero की दूसरी प्रविष्टियों से जुड़ी चैट भी चुन सकते हैं।",
+        },
+        {
+          label: "चैट का शीर्षक अपने आप बनता है",
+          text: "AIdea पहले उत्तर के बाद एक बार शीर्षक बनाता है। आप इसे कभी भी बदल सकते हैं।",
+        },
+        {
+          label: "अनुवाद के विकल्प एक जगह",
+          text: "मॉडल और तर्क करने के प्रयास का स्तर एक ही पंक्ति में चुनें। निष्पादन अनुभाग समेटने पर भी अनुवाद परिवेश को इंस्टॉल या अपडेट करने, अनुवाद चलाने और कैश साफ़ करने के बटन उपलब्ध रहते हैं।",
         },
       ],
-      note: "अपडेट के बाद Zotero पुनः शुरू करें।",
+      note: "नई चैट में स्रोत डिफ़ॉल्ट रूप से चालू होते हैं। आप इसे AIdea की सेटिंग में बदल सकते हैं। नया विकल्प बदलाव के बाद बनाई गई चैट पर ही लागू होगा।",
       confirm: "समझ गया",
       close: "अपडेट सूचना बंद करें",
       exampleLabel: "",

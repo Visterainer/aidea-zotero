@@ -2409,7 +2409,14 @@
   padding: 0;
   border: 1px solid var(--llm-ui-border);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--llm-ui-surface) 50%, transparent);
+  background-color: color-mix(in srgb, var(--llm-ui-surface) 78%, transparent);
+  /* Keep text behind the arrow covered even when backdrop blur is unavailable. */
+  background-image: radial-gradient(
+    circle closest-side,
+    var(--llm-ui-surface) 72%,
+    transparent 100%
+  );
+  backdrop-filter: blur(5px);
   color: var(--llm-ui-text);
   display: grid;
   place-items: center;
@@ -2433,7 +2440,7 @@
 }
 
 .llm-scroll-bottom-btn:hover {
-  background: color-mix(in srgb, var(--llm-ui-surface) 72%, transparent);
+  background-color: color-mix(in srgb, var(--llm-ui-surface) 88%, transparent);
 }
 
 .llm-scroll-bottom-btn:focus-visible {
@@ -5414,12 +5421,14 @@ button.llm-paper-context-summary-trigger.llm-history-context-trigger {
   border-color: var(--color-accent);
 }
 
-.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"] .llm-input {
+.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"]
+  .llm-input {
   border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   border-radius: 8px;
 }
 
-.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"] .llm-input:is(:focus, .llm-input-drop-active) {
+.llm-panel[data-composer-theme="default"][data-composer-theme-surface="false"]
+  .llm-input:is(:focus, .llm-input-drop-active) {
   border-color: color-mix(in srgb, currentColor 48%, transparent);
 }
 

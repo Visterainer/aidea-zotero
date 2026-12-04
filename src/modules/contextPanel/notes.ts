@@ -1,8 +1,5 @@
 import { translationTextDirection } from "./languages";
-import {
-  citationMarkdown,
-  evidenceForExport,
-} from "./citations";
+import { citationMarkdown, evidenceForExport } from "./citations";
 import { renderMarkdownForNote } from "../../utils/markdown";
 import { getZoteroItem } from "../../utils/zoteroItems";
 import {
@@ -103,9 +100,10 @@ export function buildChatHistoryNotePayload(
   const htmlBlocks: string[] = [];
   for (const msg of messages) {
     const raw = sanitizeText(msg.text || "").trim();
-    const text = forClipboard && msg.role === "user"
-      ? raw
-      : citationMarkdown(raw, msg.contextRefs?.citations, true);
+    const text =
+      forClipboard && msg.role === "user"
+        ? raw
+        : citationMarkdown(raw, msg.contextRefs?.citations, true);
     const screenshotImages = normalizeScreenshotImagesForNote(
       msg.screenshotImages,
     );

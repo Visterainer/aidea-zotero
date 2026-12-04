@@ -280,9 +280,11 @@ export async function reconcileTransferredConversations(): Promise<void> {
     const pending = await rows(`SELECT g.*, s.source_json FROM ${G} g
       JOIN ${S} s ON s.conversation_key=g.conversation_key`);
     const paperColumns = await rows(`PRAGMA table_info(${P})`);
-    const copiedColumns = ["is_pinned", "citations_enabled", "title_state"].filter(
-      (name) => paperColumns.some((column) => column.name === name),
-    );
+    const copiedColumns = [
+      "is_pinned",
+      "citations_enabled",
+      "title_state",
+    ].filter((name) => paperColumns.some((column) => column.name === name));
     for (const c of pending) {
       const item = await resolveSource(json(c.source_json, null), c.library_id);
       if (!item) continue;
@@ -299,7 +301,15 @@ export async function reconcileTransferredConversations(): Promise<void> {
           title,
           c.uuid,
           c.legacy_key ?? null,
-          ...copiedColumns.map((name) => c[name] ?? (name === "citations_enabled" ? 1 : name === "is_pinned" ? 0 : null)),
+          ...copiedColumns.map(
+            (name) =>
+              c[name] ??
+              (name === "citations_enabled"
+                ? 1
+                : name === "is_pinned"
+                  ? 0
+                  : null),
+          ),
         ],
       );
       await Zotero.DB.queryAsync(`DELETE FROM ${G} WHERE conversation_key=?`, [

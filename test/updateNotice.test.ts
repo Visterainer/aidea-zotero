@@ -108,8 +108,8 @@ function loadNoticeRuntime(prefs = new Map<string, unknown>(), lang = "en-US") {
 }
 
 describe("one-time update notice", function () {
-  it("uses the v4.1.1 notice id matching the package version", function () {
-    assert.equal(NOTICE_ID, "v4.1.1-windows-translation-v1");
+  it("uses the v4.2.0 notice id matching the package version", function () {
+    assert.equal(NOTICE_ID, "v4.2.0-chat-citations-v1");
     assert.isTrue(NOTICE_ID.startsWith(`v${version}-`));
   });
 
@@ -134,12 +134,12 @@ describe("one-time update notice", function () {
         0,
         `${uiCode}.alsoLabel`,
       );
-      assert.lengthOf(copy.alsoItems || [], 1, `${uiCode}.alsoItems`);
+      assert.lengthOf(copy.alsoItems || [], 4, `${uiCode}.alsoItems`);
       for (const item of copy.alsoItems || []) {
         assert.isAbove(item.label.trim().length, 0, `${uiCode}.item.label`);
         assert.isAbove(item.text.trim().length, 0, `${uiCode}.item.text`);
       }
-      assert.include(copy.note, "Zotero", `${uiCode}.restart`);
+      assert.include(copy.note, "AIdea", `${uiCode}.settings`);
       assert.isEmpty(copy.exampleLabel, `${uiCode}.exampleLabel`);
       assert.isEmpty(copy.examplePrompt, `${uiCode}.examplePrompt`);
       assert.isUndefined(copy.modeItems, `${uiCode}.modeItems`);
@@ -153,7 +153,7 @@ describe("one-time update notice", function () {
     for (const { uiCode } of UI_LANGUAGE_OPTIONS) {
       const copy = CURRENT_UPDATE_NOTICE_COPIES[uiCode];
       const allCopy = JSON.stringify(copy);
-      assert.include(allCopy, "Zotero", `${uiCode}.zotero`);
+      assert.include(copy.alsoItems?.[1].text, "@", `${uiCode}.mention`);
       assert.notMatch(
         allCopy,
         /@[A-Za-z0-9_-]+|#\d+|wintermydream|jbq8814-lab|dependabot/i,
@@ -161,13 +161,25 @@ describe("one-time update notice", function () {
       );
     }
 
-    for (const { uiCode } of UI_LANGUAGE_OPTIONS) {
-      const { lead, alsoItems } = CURRENT_UPDATE_NOTICE_COPIES[uiCode];
-      assert.include(lead, "Windows", uiCode);
-      assert.include(lead, "PDF", uiCode);
-      if (uiCode === "en-US") assert.include(alsoItems?.[0].text, "Translate");
-      if (uiCode === "zh-CN") assert.include(alsoItems?.[0].text, "翻译");
-    }
+    const en = CURRENT_UPDATE_NOTICE_COPIES["en-US"];
+    assert.deepEqual(
+      en.alsoItems?.map(({ label }) => label),
+      [
+        "Toggle citations in any chat",
+        "Mention papers and chats with @",
+        "Automatic chat titles",
+        "Easier access to translation controls",
+      ],
+    );
+    assert.include(en.alsoItems?.[0].text, "including when copied");
+    assert.include(en.note, "only to chats created afterward");
+    const zh = CURRENT_UPDATE_NOTICE_COPIES["zh-CN"];
+    assert.deepEqual(
+      zh.alsoItems?.map(({ label }) => label),
+      ["按需引用来源", "用 @ 引用文献和聊天", "自动命名对话", "翻译操作更方便"],
+    );
+    assert.include(zh.alsoItems?.[0].text, "AI 仍能读取全文");
+    assert.include(zh.note, "只影响之后新建的对话");
   });
 
   describe("one-time update notice runtime", function () {
@@ -189,7 +201,7 @@ describe("one-time update notice", function () {
 
     it("shows the new version after an old notice and persists confirmation across restart", function () {
       const prefs = new Map<string, unknown>([
-        [noticePref, "v4.1.0-web-search-v1"],
+        [noticePref, "v4.1.1-windows-translation-v1"],
       ]);
       const runtime = loadNoticeRuntime(prefs);
       runtime.show();
@@ -224,7 +236,7 @@ describe("one-time update notice", function () {
       }
     });
 
-    it("renders the localized retry instruction, the language direction, and only one confirmation button", function () {
+    it("renders the localized citation default, the language direction, and only one confirmation button", function () {
       for (const { uiCode } of UI_LANGUAGE_OPTIONS) {
         const runtime = loadNoticeRuntime(undefined, uiCode);
         runtime.show();
@@ -238,7 +250,7 @@ describe("one-time update notice", function () {
           uiCode,
         );
         const card = dialog.body.children[3];
-        assert.lengthOf(card.children, 2, uiCode);
+        assert.lengthOf(card.children, 5, uiCode);
         for (const [index, item] of (copy.alsoItems || []).entries()) {
           assert.include(
             card.children[index + 1].children[0].properties.innerText,

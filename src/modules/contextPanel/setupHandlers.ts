@@ -584,7 +584,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     if (!citationToggle) return;
     const revision = ++citationRevision;
     citationToggle.disabled = true;
-    currentCitationMode = conversationKey === null ? undefined : getConversationCitationsEnabled(conversationKey);
+    currentCitationMode =
+      conversationKey === null
+        ? undefined
+        : getConversationCitationsEnabled(conversationKey);
     if (!currentCitationMode) return;
     try {
       const enabled = await currentCitationMode;
@@ -1381,7 +1384,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         await ensureConversationLoaded(item);
         const conversationKey = getConversationKey(item);
         const history = chatHistory.get(conversationKey) || [];
-        const payload = await buildValidatedChatHistoryNotePayload(history, true);
+        const payload = await buildValidatedChatHistoryNotePayload(
+          history,
+          true,
+        );
         if (!payload.noteText) {
           if (status)
             setStatus(status, getPanelI18n().noChatHistoryDetected, "ready");
@@ -4060,7 +4066,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         const turnCount =
           await getPaperConversationUserTurnCount(currentPaperKey);
         if (turnCount === 0) {
-          await setConversationCitationsEnabled(currentPaperKey, defaultCitationsEnabled());
+          await setConversationCitationsEnabled(
+            currentPaperKey,
+            defaultCitationsEnabled(),
+          );
           // Already an empty conversation — just clear compose state and refocus.
           clearTransientComposeStateForItem(currentItemId, currentPaperKey);
           resetComposePreviewUI();
@@ -4198,7 +4207,11 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       return;
     }
 
-    if (reuseReason) await setConversationCitationsEnabled(targetConversationKey, defaultCitationsEnabled());
+    if (reuseReason)
+      await setConversationCitationsEnabled(
+        targetConversationKey,
+        defaultCitationsEnabled(),
+      );
     ztoolkit.log("LLM: + conversation action", {
       libraryID,
       targetConversationKey,
@@ -7543,9 +7556,13 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         const history = chatHistory.get(key) || [];
         const msg = history[msgIndex];
         if (!msg?.text?.trim()) return;
-        const text = msg.role === "user"
-          ? msg.text.trim()
-          : await exportCitationMarkdown(msg.text.trim(), msg.contextRefs?.citations);
+        const text =
+          msg.role === "user"
+            ? msg.text.trim()
+            : await exportCitationMarkdown(
+                msg.text.trim(),
+                msg.contextRefs?.citations,
+              );
         if (await copyTextToClipboard(body, text)) {
           if (status) setStatus(status, getPanelI18n().copied, "ready");
         }

@@ -8,6 +8,7 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "enable": boolean;
+      "defaultCitationsEnabled": boolean;
       "input": string;
       "apiBase": string;
       "apiKey": string;

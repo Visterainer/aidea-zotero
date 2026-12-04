@@ -1,6 +1,9 @@
 import type { MentionSnapshot } from "./mentionSources";
 import { fnv1aHex as mentionHash } from "../../utils/hash";
-import { generateConversationTitleOnce, getConversationCitationsEnabled } from "../../utils/chatStore";
+import {
+  generateConversationTitleOnce,
+  getConversationCitationsEnabled,
+} from "../../utils/chatStore";
 import { webUrlKey } from "../webAccess/urlSafety";
 import { isGlobalChatKey } from "../../utils/chatTransfer";
 import { fileEvidence } from "./fileEvidence";
@@ -1516,7 +1519,8 @@ export async function prepareChatRequest(params: {
   // Selected text and local file text are already part of question. Reserve a
   // conservative allowance for visual inputs; providers tokenize images differently.
   const fixed =
-    estimateTokens(system) + Math.max(estimateTokens(CITATIONS_ON), estimateTokens(CITATIONS_OFF)) +
+    estimateTokens(system) +
+    Math.max(estimateTokens(CITATIONS_ON), estimateTokens(CITATIONS_OFF)) +
     estimateTokens(params.question) +
     params.imageCount * 4096 +
     params.fileCount * 8192 +
@@ -1863,7 +1867,10 @@ export async function prepareChatRequest(params: {
       String(targets[index].item.getField("title") || "Document"),
   }));
   return {
-    systemPrompt: system + "\n\n" + (params.citationsEnabled === false ? CITATIONS_OFF : CITATIONS_ON),
+    systemPrompt:
+      system +
+      "\n\n" +
+      (params.citationsEnabled === false ? CITATIONS_OFF : CITATIONS_ON),
     combinedContext,
     llmHistory,
     citations: params.citationsEnabled === false ? [] : citations,
@@ -2818,7 +2825,8 @@ async function runEditUserMessageAndRetry(
   mentions?: MentionSnapshot[],
   citationMode?: Promise<boolean>,
 ): Promise<EditLatestTurnResult> {
-  const citationsEnabled = await (citationMode ?? getConversationCitationsEnabled(getConversationKey(item)));
+  const citationsEnabled = await (citationMode ??
+    getConversationCitationsEnabled(getConversationKey(item)));
   const i18n = getPanelI18n();
 
   await ensureConversationLoaded(item);
@@ -3196,7 +3204,9 @@ async function runRetryLatestAssistantResponse(
   apiKey?: string,
   advanced?: AdvancedModelParams,
 ) {
-  const citationsEnabled = await getConversationCitationsEnabled(getConversationKey(item));
+  const citationsEnabled = await getConversationCitationsEnabled(
+    getConversationKey(item),
+  );
   const i18n = getPanelI18n();
 
   await ensureConversationLoaded(item);
@@ -3497,7 +3507,8 @@ async function runSendQuestion(
   mentions?: MentionSnapshot[],
   citationMode?: Promise<boolean>,
 ) {
-  const citationsEnabled = await (citationMode ?? getConversationCitationsEnabled(getConversationKey(item)));
+  const citationsEnabled = await (citationMode ??
+    getConversationCitationsEnabled(getConversationKey(item)));
   const i18n = getPanelI18n();
 
   try {
@@ -4771,11 +4782,7 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
       if (hasAnswerText) {
         const safeText = sanitizeText(msg.text);
         const renderAssistantMarkdown = (target: HTMLDivElement) => {
-          renderAnswer(
-            target,
-            safeText,
-            msg.contextRefs?.citations,
-          );
+          renderAnswer(target, safeText, msg.contextRefs?.citations);
         };
         if (msg.streaming) {
           const streamingContent = doc.createElement("div") as HTMLDivElement;

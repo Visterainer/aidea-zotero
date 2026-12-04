@@ -1693,22 +1693,33 @@ function toGlobalConversationSummary(
 }
 
 export function defaultCitationsEnabled(): boolean {
-  return String(Zotero.Prefs.get(`${config.prefsPrefix}.defaultCitationsEnabled`, true)) !== "false";
+  return (
+    String(
+      Zotero.Prefs.get(`${config.prefsPrefix}.defaultCitationsEnabled`, true),
+    ) !== "false"
+  );
 }
 
 function citationModeTable(key: number) {
-  return isGlobalChatKey(key) ? GLOBAL_CONVERSATIONS_TABLE : PAPER_CONVERSATIONS_TABLE;
+  return isGlobalChatKey(key)
+    ? GLOBAL_CONVERSATIONS_TABLE
+    : PAPER_CONVERSATIONS_TABLE;
 }
 
-export async function getConversationCitationsEnabled(key: number): Promise<boolean> {
-  const rows = await Zotero.DB.queryAsync(
+export async function getConversationCitationsEnabled(
+  key: number,
+): Promise<boolean> {
+  const rows = (await Zotero.DB.queryAsync(
     `SELECT citations_enabled FROM ${citationModeTable(key)} WHERE conversation_key = ?`,
     [key],
-  ) as { citations_enabled: number }[] | undefined;
+  )) as { citations_enabled: number }[] | undefined;
   return rows?.[0]?.citations_enabled !== 0;
 }
 
-export async function setConversationCitationsEnabled(key: number, enabled: boolean): Promise<void> {
+export async function setConversationCitationsEnabled(
+  key: number,
+  enabled: boolean,
+): Promise<void> {
   await Zotero.DB.queryAsync(
     `UPDATE ${citationModeTable(key)} SET citations_enabled = ? WHERE conversation_key = ?`,
     [Number(enabled), key],
@@ -1716,7 +1727,9 @@ export async function setConversationCitationsEnabled(key: number, enabled: bool
   for (const notify of citationModeListeners) notify(key);
 }
 
-export const citationModeListeners = new Set<(conversationKey: number) => void>();
+export const citationModeListeners = new Set<
+  (conversationKey: number) => void
+>();
 
 export async function createGlobalConversation(
   libraryID: number,
@@ -1741,7 +1754,12 @@ export async function createGlobalConversation(
       `INSERT INTO ${GLOBAL_CONVERSATIONS_TABLE}
         (conversation_key, library_id, created_at, title, title_state, citations_enabled)
        VALUES (?, ?, ?, NULL, 'pending', ?)`,
-      [nextConversationKey, normalizedLibraryID, createdAt, Number(defaultCitationsEnabled())],
+      [
+        nextConversationKey,
+        normalizedLibraryID,
+        createdAt,
+        Number(defaultCitationsEnabled()),
+      ],
     );
     return nextConversationKey;
   });

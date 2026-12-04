@@ -859,7 +859,8 @@ const SETTINGS_I18N_BASE_OVERRIDES: Partial<Record<Lang, Dict>> = {
     systemPrompt: "Invite système personnalisée (facultatif)",
     systemPromptHint:
       "Personnalise l'invite système du dialogue. Laisser vide pour utiliser la valeur par défaut ; sinon, elle est remplacée. La traduction de sélection, les résumés internes et les profils d'auteurs utilisent des invites distinctes. Les modifications s'appliquent à la prochaine requête.",
-    defaultCitations: "Citer les sources par défaut dans les nouvelles conversations",
+    defaultCitations:
+      "Citer les sources par défaut dans les nouvelles conversations",
     showAddText:
       "Afficher « Add Text » dans la fenêtre de sélection du lecteur",
     showAddTextHint:
