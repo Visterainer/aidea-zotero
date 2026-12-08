@@ -1351,10 +1351,12 @@ function createPanelUpdateHelpers(
     });
     const win = ui.chatBox?.ownerDocument?.defaultView;
     if (sentUserId && ui.chatBox && win) {
-      ui.chatBox.dispatchEvent(new win.CustomEvent("aidea-user-message-rendered", {
-        bubbles: true,
-        detail: sentUserId,
-      }));
+      ui.chatBox.dispatchEvent(
+        new win.CustomEvent("aidea-user-message-rendered", {
+          bubbles: true,
+          detail: sentUserId,
+        }),
+      );
     }
   };
   const setStatusSafely = (

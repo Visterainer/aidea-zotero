@@ -13,9 +13,7 @@ export type BuiltinComposerThemeId =
   | "sakura-pink";
 
 export type ComposerThemeSelection =
-  | BuiltinComposerThemeId
-  | `custom:${string}`
-  | `skin:${string}`;
+  BuiltinComposerThemeId | `custom:${string}` | `skin:${string}`;
 
 export type ComposerThemeLabelKey =
   | "composerThemeDefault"

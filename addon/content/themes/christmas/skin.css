@@ -27,7 +27,11 @@
   );
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] {
-  --hearth-paper: color-mix(in srgb, var(--material-background, Canvas) 96%, #c89d72);
+  --hearth-paper: color-mix(
+    in srgb,
+    var(--material-background, Canvas) 96%,
+    #c89d72
+  );
   --llm-ui-accent: #386b52;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-header-top {
@@ -156,7 +160,8 @@
     inset 0 0 0 4px #dfcfaa75,
     0 2px 3px #755e3820;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-bubble.assistant::after {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.assistant::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -340,41 +345,59 @@
   isolation: isolate;
   border-color: #486352;
   background: linear-gradient(110deg, #1e483a, #2d5646 55%, #193e34);
-  box-shadow: inset 0 0 0 1px #d5b57965, 0 2px 4px #18382d22;
+  box-shadow:
+    inset 0 0 0 1px #d5b57965,
+    0 2px 4px #18382d22;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::before,
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::after {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-input-section::before,
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-input-section::after {
   content: "";
   position: absolute;
   z-index: -1;
   pointer-events: none;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::before {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-input-section::before {
   inset: -4px 4px auto;
   height: 9px;
   background: var(--art-snowcap) center / 100% 100% no-repeat;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::after {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-input-section::after {
   inset: 0 12px auto auto;
   width: min(23%, 136px);
   height: 29px;
   background: var(--art-mantel) right top / contain no-repeat;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews :is(.llm-selected-context-header, .llm-image-preview-header) {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-context-previews
+  :is(.llm-selected-context-header, .llm-image-preview-header) {
   border-radius: 5px;
   background: var(--hearth-paper);
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews .llm-paper-context-current .llm-selected-context-header {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-context-previews
+  .llm-paper-context-current
+  .llm-selected-context-header {
   background: #244c3f;
   box-shadow: inset 2px 0 #d3b27d;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews #llm-paper-context-list .llm-paper-context-current .llm-paper-context-chip-label {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-context-previews
+  #llm-paper-context-list
+  .llm-paper-context-current
+  .llm-paper-context-chip-label {
   display: block;
   background: transparent;
   color: #faf3de;
   line-height: calc(var(--llm-composer-font-size) * 1.25);
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews .llm-paper-context-current .llm-remove-img-btn {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-context-previews
+  .llm-paper-context-current
+  .llm-remove-img-btn {
   color: #d7ded0;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input {
@@ -391,7 +414,8 @@
   border-color: transparent;
   box-shadow: inset 2px 0 #a58149;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section:has(.llm-input:focus) {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-input-section:has(.llm-input:focus) {
   border-color: #9d8657;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions {
@@ -415,13 +439,15 @@
   height: 1px;
   background: color-mix(in srgb, #aa926a 32%, var(--hearth-paper));
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel) {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  :is(#llm-send, #llm-cancel) {
   position: relative;
   background: radial-gradient(ellipse at 50% 78%, #85857955 0, transparent 48%);
   border-color: transparent;
   box-shadow: none;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel)::before {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  :is(#llm-send, #llm-cancel)::before {
   width: 35px;
   height: 35px;
   position: absolute;
@@ -434,7 +460,8 @@
   filter: drop-shadow(0 1px 1px #48616b88);
   transition: filter 0.14s;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel):hover::before {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  :is(#llm-send, #llm-cancel):hover::before {
   filter: drop-shadow(0 1px 3px #6799a7);
 }
 
@@ -445,8 +472,17 @@
   border-radius: 50%;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::before {
-  background: radial-gradient(circle at 32% 23%, #fff 4%, #f2fafb 42%, #d7eaee 70%, #accdd4 90%, #91b5c0);
-  box-shadow: inset 0 0 0 1px #94b9c5, inset 0 -2px 3px #84aab94d;
+  background: radial-gradient(
+    circle at 32% 23%,
+    #fff 4%,
+    #f2fafb 42%,
+    #d7eaee 70%,
+    #accdd4 90%,
+    #91b5c0
+  );
+  box-shadow:
+    inset 0 0 0 1px #94b9c5,
+    inset 0 -2px 3px #84aab94d;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::after {
   content: "";
@@ -457,16 +493,24 @@
   background: var(--art-crystals) center / 92% 92% no-repeat;
   pointer-events: none;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-bubble.assistant.streaming [data-streaming-content]::after {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.assistant.streaming
+  [data-streaming-content]::after {
   display: none;
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-skeleton-bar { animation: none; }
+  #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-skeleton-bar {
+    animation: none;
+  }
 }
 @keyframes aidea-snow-surface {
-  from { transform: translate(-50%, -50%) rotate(0turn); }
-  to { transform: translate(-50%, -50%) rotate(1turn); }
+  from {
+    transform: translate(-50%, -50%) rotate(0turn);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(1turn);
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   #llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::after {
@@ -493,7 +537,8 @@
   background: #315848;
   border-color: #698575;
 }
-#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-tab-btn:not(.active) {
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-tab-btn:not(.active) {
   color: #fff5df;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"]
@@ -554,7 +599,8 @@
   background: transparent;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"]
-  .aidea-progress-stage ~ .llm-tr-progress-fill {
+  .aidea-progress-stage
+  ~ .llm-tr-progress-fill {
   display: none;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"]
@@ -613,9 +659,23 @@
   clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, min(4px, 45%) 50%);
   background:
     linear-gradient(#ffedb5cc, #ffedb5cc) left top 1px / 100% 1px no-repeat,
-    repeating-linear-gradient(90deg, #945e2780 0 1.5px, transparent 1.5px 4px) left bottom 1px / 100% 1px no-repeat,
-    repeating-linear-gradient(111deg, transparent 0 3px, #fff2bc40 3px 3.5px, transparent 3.5px 4px),
-    linear-gradient(#ba852e, #edc970 11%, #f5d890 29%, #e8bb61 48%, #d4a14b 74%, #deb467 91%, #a27636);
+    repeating-linear-gradient(90deg, #945e2780 0 1.5px, transparent 1.5px 4px)
+      left bottom 1px / 100% 1px no-repeat,
+    repeating-linear-gradient(
+      111deg,
+      transparent 0 3px,
+      #fff2bc40 3px 3.5px,
+      transparent 3.5px 4px
+    ),
+    linear-gradient(
+      #ba852e,
+      #edc970 11%,
+      #f5d890 29%,
+      #e8bb61 48%,
+      #d4a14b 74%,
+      #deb467 91%,
+      #a27636
+    );
 }
 .aidea-progress-stage .aidea-progress-ribbon::after {
   content: "";
@@ -623,7 +683,14 @@
   inset-block: 0;
   inset-inline-start: var(--aidea-progress-gleam, -80px);
   width: 74px;
-  background: linear-gradient(110deg, transparent 4%, #fff0bb33 27%, #fff7dcd4 49%, #fff1c1a6 59%, transparent 96%);
+  background: linear-gradient(
+    110deg,
+    transparent 4%,
+    #fff0bb33 27%,
+    #fff7dcd4 49%,
+    #fff1c1a6 59%,
+    transparent 96%
+  );
 }
 .aidea-progress-stage .aidea-progress-gift {
   position: absolute;
@@ -633,7 +700,9 @@
   height: 32px;
   max-width: none;
   transform-origin: center 75%;
-  transform: translate(var(--gift-center-x, -50%), -56%) translateY(var(--aidea-progress-lift, 0px)) rotate(var(--aidea-progress-tilt, 0deg));
+  transform: translate(var(--gift-center-x, -50%), -56%)
+    translateY(var(--aidea-progress-lift, 0px))
+    rotate(var(--aidea-progress-tilt, 0deg));
   filter: drop-shadow(0 1px 0 #5b371c33);
 }
 .aidea-progress-stage .aidea-progress-stars {

@@ -61,9 +61,21 @@ describe("approved release metadata", function () {
     assert.deepEqual(parseReleaseNotes(markdown, tag), notes);
   });
 
+  it("preserves the approved title and one-line body without a hyphen separator", function () {
+    const holidayTag = "v4.3.0";
+    const name = "v4.3.0 🎄 Merry Christmas | 圣诞快乐";
+    const body = "🎄 Updated the Christmas theme · 圣诞皮肤已更新。";
+    assert.deepEqual(parseReleaseNotes(`# ${name}\n\n${body}\n`, holidayTag), {
+      name,
+      body,
+    });
+  });
+
   it("rejects missing titles, stale versions, empty notes and the scaffold fallback", function () {
     for (const markdown of [
       body,
+      `# ${tag}  \n\n${body}`,
+      `# v4.1.10 🎄 Merry Christmas\n\n${body}`,
       `# ${tag} -   \n\n${body}`,
       `# v4.1.10 - An unrelated release\n\n${body}`,
       `# ${name}\n\n`,

@@ -4,14 +4,11 @@ export function parseReleaseNotes(markdown, tag) {
   const [heading, blank, ...lines] = markdown
     .replaceAll("\r\n", "\n")
     .split("\n");
-  const prefix = `# ${tag} - `;
-  if (
-    !heading.startsWith(prefix) ||
-    !heading.slice(prefix.length).trim() ||
-    blank !== ""
-  ) {
+  const prefix = `# ${tag} `;
+  const title = heading.slice(prefix.length).trim();
+  if (!heading.startsWith(prefix) || !title || title === "-" || blank !== "") {
     throw new Error(
-      `Start .github/release_notes.md with "${prefix}<title>" and a blank line`,
+      `Start .github/release_notes.md with "${prefix}<title>" or "${prefix}- <title>" and a blank line`,
     );
   }
   const body = lines.join("\n").replace(/\n$/, "");

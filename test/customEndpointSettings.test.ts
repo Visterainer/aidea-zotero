@@ -876,8 +876,14 @@ describe("custom endpoint settings UI", function () {
       win.document.body as unknown as HTMLElement,
       win.document.body as unknown as HTMLElement,
     );
-    const picker = win.document.querySelector(".llm-basic-theme-dropdown") as unknown as MockElement;
-    Zotero.Prefs.set(`${PREF_PREFIX}.composerTheme`, "skin:christmas-ribbon", true);
+    const picker = win.document.querySelector(
+      ".llm-basic-theme-dropdown",
+    ) as unknown as MockElement;
+    Zotero.Prefs.set(
+      `${PREF_PREFIX}.composerTheme`,
+      "skin:christmas-ribbon",
+      true,
+    );
     assert.equal(picker.dataset.value, "skin:christmas-ribbon");
   });
 

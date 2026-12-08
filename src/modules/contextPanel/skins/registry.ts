@@ -4,8 +4,6 @@ import { christmasRibbon } from "./christmas";
 export interface PanelSkin {
   id: `skin:${string}`;
   label: (lang: string) => string;
-  offer?: (win: Window, activate: () => void) => boolean;
-  closeOffer?: (win: Window) => void;
   mount: (root: HTMLElement, signal: AbortSignal) => void;
 }
 

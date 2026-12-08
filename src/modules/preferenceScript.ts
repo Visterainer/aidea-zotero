@@ -4027,15 +4027,26 @@ export async function bootstrapSettingTab(
     const observer = Zotero.Prefs.registerObserver(
       `${config.prefsPrefix}.composerTheme`,
       () => {
-        const selection = normalizeComposerThemeSelection(getPref("composerTheme"), customComposerThemes);
+        const selection = normalizeComposerThemeSelection(
+          getPref("composerTheme"),
+          customComposerThemes,
+        );
         if (selection === composerThemeValue) return;
         composerThemeValue = selection;
-        themeEditorPalette = getEffectiveComposerThemePalette(selection, customComposerThemes, builtinThemeOverrides);
+        themeEditorPalette = getEffectiveComposerThemePalette(
+          selection,
+          customComposerThemes,
+          builtinThemeOverrides,
+        );
         updateComposerThemeUi();
       },
       true,
     );
-    settingsDisposeSignal.addEventListener("abort", () => Zotero.Prefs.unregisterObserver(observer), { once: true });
+    settingsDisposeSignal.addEventListener(
+      "abort",
+      () => Zotero.Prefs.unregisterObserver(observer),
+      { once: true },
+    );
   }
   composerThemeTrigger.addEventListener("click", (event) => {
     event.stopPropagation();

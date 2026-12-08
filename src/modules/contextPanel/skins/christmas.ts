@@ -1,11 +1,6 @@
-import { config } from "../../../../package.json";
-import { getPanelLang } from "../i18n";
 import type { PanelSkin } from "./registry";
 import { createElement } from "../../../utils/domHelpers";
 import { mountChristmasProgress } from "./christmasProgress";
-
-const offerKey = `${config.prefsPrefix}.christmas2026.offerAnswered`;
-let invitation: HTMLDialogElement | null = null;
 
 export const christmasRibbon: PanelSkin = {
   id: "skin:christmas-ribbon",
@@ -16,78 +11,6 @@ export const christmasRibbon: PanelSkin = {
         ? "کریسمس · روبان مخملی"
         : "Christmas · Velvet Ribbon",
   mount: mountChristmas,
-  offer(win, activate) {
-    if (invitation?.isConnected) return true;
-    if (Zotero.Prefs.get(offerKey, true)) return false;
-    const doc = win.document;
-    const zh = getPanelLang().startsWith("zh");
-    const dialog = createElement(doc, "dialog", "", {
-      id: "aidea-christmas-invitation",
-    });
-    const title = createElement(doc, "h2", "", {
-      id: "aidea-christmas-title",
-      textContent: "Merry Christmas",
-    });
-    const question = createElement(doc, "p", "", {
-      id: "aidea-christmas-question",
-      textContent: zh
-        ? "是否切换到圣诞皮肤？"
-        : "Switch to the Christmas skin?",
-    });
-    const actions = createElement(doc, "div", "aidea-christmas-actions");
-    const later = createElement(doc, "button", "", {
-      type: "button",
-      autofocus: true,
-      textContent: zh ? "暂不切换" : "Not now",
-    });
-    const switchSkin = createElement(doc, "button", "primary", {
-      type: "button",
-      textContent: zh ? "切换到丝绒缎带" : "Switch to Velvet Ribbon",
-    });
-    const close = createElement(doc, "button", "close", {
-      type: "button",
-      textContent: "×",
-    });
-    close.setAttribute("aria-label", zh ? "关闭" : "Close");
-    const stylesheet = createElement(doc, "link", "", {
-      rel: "stylesheet",
-      href: "chrome://aidea/content/themes/christmas/invitation.css",
-    });
-    dialog.setAttribute("aria-labelledby", title.id);
-    dialog.setAttribute("aria-describedby", question.id);
-    actions.append(later, switchSkin);
-    dialog.append(stylesheet, close, title, question, actions);
-    function answer(accepted: boolean) {
-      if (invitation !== dialog) return;
-      if (accepted) activate();
-      Zotero.Prefs.set(offerKey, true, true);
-      dialog.close();
-      dialog.remove();
-      invitation = null;
-    }
-    switchSkin.addEventListener("click", () => answer(true));
-    later.addEventListener("click", () => answer(false));
-    close.addEventListener("click", () => answer(false));
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      answer(false);
-    });
-    doc.documentElement!.append(dialog);
-    try {
-      dialog.showModal();
-      invitation = dialog;
-    } catch (error) {
-      dialog.remove();
-      throw error;
-    }
-    return true;
-  },
-  closeOffer(win) {
-    if (invitation && invitation.ownerDocument === win.document) {
-      invitation.remove();
-      invitation = null;
-    }
-  },
 };
 
 function random(min: number, max: number) {

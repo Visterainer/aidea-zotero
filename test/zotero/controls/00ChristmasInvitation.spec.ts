@@ -1,80 +1,160 @@
 import { assert } from "chai";
 import { config } from "../../../package.json";
-import { christmasRibbon } from "../../../src/modules/contextPanel/skins/christmas";
+import { CHRISTMAS_NOTICE_COPY } from "../../../src/modules/christmasNoticeCopy";
+import { getPanelLang } from "../../../src/modules/contextPanel/i18n";
 import { applyCurrentThemeToAllSurfaces } from "../../../src/modules/contextPanel/theme";
+import {
+  closeUpdateNotice,
+  maybeShowUpdateNotice,
+  NOTICE_ID,
+} from "../../../src/modules/updateNotice";
 
-describe("Christmas invitation", function () {
-  const seen = config.prefsPrefix + ".christmas2026.offerAnswered";
-  const theme = config.prefsPrefix + ".composerTheme";
+const themeKey = config.prefsPrefix + ".composerTheme";
+const seenKey = config.prefsPrefix + ".updateNoticeSeen";
+
+describe("Christmas update notice", function () {
+  const ribbon = "skin:christmas-ribbon";
+  const previousNotice = "v4.2.0-chat-citations-v1";
+  const win = () => Zotero.getMainWindow();
   const active = () =>
-    Zotero.getMainWindow().document.querySelector<HTMLDialogElement>(
-      "#aidea-christmas-invitation[open]",
+    win().document.querySelector<HTMLDialogElement>(
+      "dialog#aidea-update-notice[open]",
     );
+  const show = () => {
+    maybeShowUpdateNotice(win());
+    const dialog = active();
+    assert.exists(dialog);
+    return dialog!;
+  };
+  const checkbox = (dialog: HTMLDialogElement) =>
+    dialog.querySelector<HTMLInputElement>("#aidea-update-skin")!;
+  const confirm = (dialog: HTMLDialogElement) =>
+    dialog.querySelector<HTMLButtonElement>("#aidea-update-confirm")!.click();
 
-  it("offers Velvet Ribbon on first launch and switches only after acceptance", async function () {
+  let originalTheme: unknown;
+
+  beforeEach(function () {
+    originalTheme = Zotero.Prefs.get(themeKey, true);
+  });
+
+  afterEach(function () {
+    closeUpdateNotice(win());
+    if (typeof originalTheme === "string")
+      Zotero.Prefs.set(themeKey, originalTheme, true);
+    else Zotero.Prefs.clear(themeKey, true);
+    applyCurrentThemeToAllSurfaces();
+    Zotero.Prefs.set(seenKey, NOTICE_ID, true);
+  });
+
+  it("shows one localized, default-on gift notice on actual plugin startup and applies it only on confirmation", async function () {
     this.timeout(10000);
-    const before = Zotero.Prefs.get(theme, true);
     for (let i = 0; i < 100 && !active(); i++) await Zotero.Promise.delay(40);
     const dialog = active()!;
-    assert.exists(dialog);
-    assert.equal(dialog.querySelector("h2")!.textContent, "Merry Christmas");
-    for (const button of dialog.querySelectorAll(".aidea-christmas-actions button")) {
-      const range = dialog.ownerDocument!.createRange();
-      range.selectNodeContents(button);
-      const text = range.getBoundingClientRect();
+    assert.exists(dialog, "the installed plugin opens the notice itself");
+    assert.isNull(win().document.querySelector("#aidea-christmas-invitation"));
+    assert.equal(
+      dialog.querySelector("#aidea-update-title")!.textContent,
+      "AIdea v4.3.0",
+    );
+    const copy = CHRISTMAS_NOTICE_COPY[getPanelLang()];
+    assert.equal(
+      dialog.querySelector("#aidea-update-wish")!.textContent,
+      copy.greeting,
+    );
+    const greeting = dialog.querySelector("#aidea-update-greeting")!;
+    const restart = dialog.querySelector<HTMLElement>("#aidea-update-restart")!;
+    assert.equal(restart.textContent, copy.restart);
+    assert.isAbove(restart.getBoundingClientRect().height, 0);
+    assert.include(
+      dialog.getAttribute("aria-describedby")!.split(" "),
+      restart.id,
+    );
+    assert.include(greeting.textContent, "🎄");
+    assert.include(greeting.textContent, "🎁");
+    const gift = dialog.querySelector<HTMLImageElement>(
+      'img[src="chrome://aidea/content/themes/christmas/progress-gift.svg"]',
+    )!;
+    assert.exists(gift);
+    for (let i = 0; i < 60 && !gift.naturalWidth; i++)
+      await Zotero.Promise.delay(20);
+    assert.isAbove(gift.naturalWidth, 0, "the packaged gift image loads");
+    const buttons = Array.from(dialog.querySelectorAll("button"));
+    assert.sameMembers(
+      buttons.map((button) => button.id),
+      ["aidea-update-confirm", "aidea-update-close"],
+    );
+    assert.equal(
+      dialog.querySelector("#aidea-update-confirm")!.textContent,
+      copy.confirm,
+    );
+    assert.isTrue(checkbox(dialog).checked);
+    assert.notEqual(Zotero.Prefs.get(seenKey, true), NOTICE_ID);
+    assert.notEqual(Zotero.Prefs.get(themeKey, true), ribbon);
+
+    dialog.style.width = "300px";
+    const bounds = dialog.getBoundingClientRect();
+    assert.isAtMost(bounds.width, 301, "the notice can fit a compact window");
+    assert.isAtMost(dialog.scrollWidth, dialog.clientWidth + 1);
+    for (const button of buttons) {
       const box = button.getBoundingClientRect();
-      assert.closeTo((text.top + text.bottom) / 2, (box.top + box.bottom) / 2, 2);
-      assert.isAtLeast(text.top - box.top, 2);
-      assert.isAtLeast(box.bottom - text.bottom, 2);
+      assert.isAbove(box.height, 0);
+      assert.isAtLeast(box.left, bounds.left - 1);
+      assert.isAtMost(box.right, bounds.right + 1);
     }
-    assert.isNotTrue(Zotero.Prefs.get(seen, true));
-    assert.equal(Zotero.Prefs.get(theme, true), before);
-    try {
-      dialog.querySelector<HTMLButtonElement>(".primary")!.click();
+
+    confirm(dialog);
+    assert.isNull(active());
+    assert.equal(Zotero.Prefs.get(themeKey, true), ribbon);
+    assert.equal(Zotero.Prefs.get(seenKey, true), NOTICE_ID);
+    // The test bundle has independent module state from the installed add-on.
+    maybeShowUpdateNotice(win());
+    assert.isNull(
+      active(),
+      "the persisted version suppresses the next startup",
+    );
+  });
+
+  it("keeps the existing theme on opt-out and turns off an already active ribbon on request", function () {
+    for (const theme of ["blue-porcelain", ribbon]) {
+      Zotero.Prefs.set(seenKey, previousNotice, true);
+      Zotero.Prefs.set(themeKey, theme, true);
+      const dialog = show();
+      assert.isTrue(checkbox(dialog).checked);
+      checkbox(dialog).click();
+      assert.equal(Zotero.Prefs.get(themeKey, true), theme);
+      confirm(dialog);
       assert.isNull(active());
-      assert.isTrue(Zotero.Prefs.get(seen, true));
-      assert.equal(Zotero.Prefs.get(theme, true), christmasRibbon.id);
-    } finally {
-      if (typeof before === "string") Zotero.Prefs.set(theme, before, true);
-      else Zotero.Prefs.clear(theme, true);
-      applyCurrentThemeToAllSurfaces();
+      assert.equal(
+        Zotero.Prefs.get(themeKey, true),
+        theme === ribbon ? "default" : theme,
+      );
+      assert.equal(Zotero.Prefs.get(seenKey, true), NOTICE_ID);
     }
   });
 
-  it("honors Not now, Close and Escape and releases unanswered prompts on teardown", function () {
-    const win = Zotero.getMainWindow();
-    const before = Zotero.Prefs.get(theme, true);
-    const offer = () =>
-      christmasRibbon.offer!(win, () => assert.fail("unexpected switch"));
-    try {
-      for (const action of ["later", "close", "cancel"]) {
-        Zotero.Prefs.clear(seen, true);
-        assert.isTrue(offer());
-        const dialog = active()!;
-        assert.isTrue(offer());
-        assert.strictEqual(active(), dialog);
-        if (action === "cancel")
-          dialog.dispatchEvent(new win.Event("cancel", { cancelable: true }));
-        else
-          dialog
-            .querySelector<HTMLButtonElement>(
-              action === "close" ? ".close" : "[autofocus]",
-            )!
-            .click();
-        assert.isNull(active());
-        assert.isTrue(Zotero.Prefs.get(seen, true));
-        assert.isFalse(offer());
-        assert.equal(Zotero.Prefs.get(theme, true), before);
-      }
-      Zotero.Prefs.clear(seen, true);
-      offer();
-      christmasRibbon.closeOffer!(win);
+  it("discards pending choices on close or Escape and preserves an unanswered notice on window teardown", function () {
+    Zotero.Prefs.set(themeKey, "blue-porcelain", true);
+    for (const action of ["close", "cancel"]) {
+      Zotero.Prefs.set(seenKey, previousNotice, true);
+      const dialog = show();
+      assert.strictEqual(
+        show(),
+        dialog,
+        "a second call reuses the open notice",
+      );
+      if (action === "cancel")
+        dialog.dispatchEvent(new (win().Event)("cancel", { cancelable: true }));
+      else
+        dialog.querySelector<HTMLButtonElement>("#aidea-update-close")!.click();
       assert.isNull(active());
-      assert.isNotTrue(Zotero.Prefs.get(seen, true));
-      assert.isTrue(offer());
-    } finally {
-      christmasRibbon.closeOffer!(win);
-      Zotero.Prefs.set(seen, true, true);
+      assert.equal(Zotero.Prefs.get(themeKey, true), "blue-porcelain");
+      assert.equal(Zotero.Prefs.get(seenKey, true), NOTICE_ID);
     }
+    Zotero.Prefs.set(seenKey, previousNotice, true);
+    const first = show();
+    closeUpdateNotice(win());
+    assert.isNull(active());
+    assert.equal(Zotero.Prefs.get(seenKey, true), previousNotice);
+    assert.notStrictEqual(show(), first);
   });
 });
