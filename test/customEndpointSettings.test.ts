@@ -462,6 +462,8 @@ function findTextCount(root: MockElement, text: string): number {
 }
 
 describe("custom endpoint settings UI", function () {
+  const observers = new Map<symbol, { key: string; notify: () => void }>();
+
   before(async function () {
     prefStore = new Map<string, unknown>();
     mockMainWindows = [];
@@ -472,6 +474,17 @@ describe("custom endpoint settings UI", function () {
         },
         set(key: string, value: unknown) {
           prefStore.set(key, value);
+          for (const observer of observers.values()) {
+            if (key === observer.key) observer.notify();
+          }
+        },
+        registerObserver(key: string, notify: () => void) {
+          const id = Symbol();
+          observers.set(id, { key, notify });
+          return id;
+        },
+        unregisterObserver(id: symbol) {
+          observers.delete(id);
         },
       },
       locale: "en-US",
@@ -489,6 +502,7 @@ describe("custom endpoint settings UI", function () {
   });
 
   beforeEach(function () {
+    observers.clear();
     prefStore.clear();
     mockMainWindows = [];
     setPluginPref("uiLanguage", "en-US");
@@ -853,6 +867,18 @@ describe("custom endpoint settings UI", function () {
     assert.equal(panelRoot.dataset.composerTheme, "custom:test");
     assert.equal(panelRoot.style["--llm-theme-accent"], "#654321");
     assert.equal(panelRoot.style["--llm-theme-chat-fg"], "#123456");
+  });
+
+  it("updates the open theme picker after accepting a skin elsewhere", async function () {
+    const win = createMockWindow();
+    await preferenceScript.bootstrapSettingTab(
+      win.document as unknown as Document,
+      win.document.body as unknown as HTMLElement,
+      win.document.body as unknown as HTMLElement,
+    );
+    const picker = win.document.querySelector(".llm-basic-theme-dropdown") as unknown as MockElement;
+    Zotero.Prefs.set(`${PREF_PREFIX}.composerTheme`, "skin:christmas-ribbon", true);
+    assert.equal(picker.dataset.value, "skin:christmas-ribbon");
   });
 
   it("renders and persists selection translation action visibility options", async function () {

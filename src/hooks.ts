@@ -25,6 +25,8 @@ import { initSelectionTranslateCacheStore } from "./utils/selectionTranslateCach
 import { createZToolkit } from "./utils/ztoolkit";
 import { ensureZoteroProxyFromSystem } from "./utils/oauthCli";
 import { migrateRemovedGeminiOAuth } from "./utils/oauthMigrations";
+import { panelSkins } from "./modules/contextPanel/skins/registry";
+import { applyCurrentThemeToAllSurfaces, PLUGIN_THEME_PREF_KEYS } from "./modules/contextPanel/theme";
 import { maybeShowOpenAIUpdateNotice } from "./modules/updateNotice";
 import {
   registerOAuthEnvUpdateSchedulerWindow,
@@ -169,6 +171,13 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 
   win.setTimeout(() => {
     try {
+      if (!addon.data.alive || win.closed) return;
+      for (const skin of panelSkins) {
+        if (skin.offer?.(win, () => {
+          Zotero.Prefs.set(`${config.prefsPrefix}.${PLUGIN_THEME_PREF_KEYS.selection}`, skin.id, true);
+          applyCurrentThemeToAllSurfaces();
+        })) return;
+      }
       maybeShowOpenAIUpdateNotice(win);
     } catch (err) {
       ztoolkit.log("AIdea: failed to show update notice", err);
@@ -196,6 +205,7 @@ function registerPrefsPane() {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
+  for (const skin of panelSkins) skin.closeOffer?.(win);
   unregisterOAuthEnvUpdateSchedulerWindow(win);
   removeLibraryPanel(win);
   removeReaderPanels(win);
@@ -211,6 +221,7 @@ function onShutdown(): void {
   try {
     for (const win of Zotero.getMainWindows()) {
       try {
+        for (const skin of panelSkins) skin.closeOffer?.(win);
         unregisterOAuthEnvUpdateSchedulerWindow(win);
         removeLibraryPanel(win);
         removeReaderPanels(win);

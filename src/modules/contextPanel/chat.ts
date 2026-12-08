@@ -1339,16 +1339,23 @@ function createPanelUpdateHelpers(
   conversationKey: number,
   ui: PanelRequestUI,
 ): {
-  refreshChatSafely: () => void;
+  refreshChatSafely: (sentUserId?: number) => void;
   setStatusSafely: (
     text: string,
     kind: Parameters<typeof setStatus>[2],
   ) => void;
 } {
-  const refreshChatSafely = () => {
+  const refreshChatSafely = (sentUserId?: number) => {
     withScrollGuard(ui.chatBox, conversationKey, () => {
       refreshChat(body, item);
     });
+    const win = ui.chatBox?.ownerDocument?.defaultView;
+    if (sentUserId && ui.chatBox && win) {
+      ui.chatBox.dispatchEvent(new win.CustomEvent("aidea-user-message-rendered", {
+        bubbles: true,
+        detail: sentUserId,
+      }));
+    }
   };
   const setStatusSafely = (
     text: string,
@@ -2933,7 +2940,7 @@ async function runEditUserMessageAndRetry(
   await persistOrNull(() =>
     reloadActiveConversationPath(item, { forceContextRestore: true }),
   );
-  refreshChatSafely();
+  refreshChatSafely(nextUserId);
 
   const settle = () =>
     settleAssistantTurn(
@@ -3662,7 +3669,7 @@ async function runSendQuestion(
       userMessageId || userMessage.messageId || null;
   }
   trackAssistant(assistantMessage);
-  refreshChatSafely();
+  refreshChatSafely(userMessage.messageId);
 
   const settle = () =>
     settleAssistantTurn(

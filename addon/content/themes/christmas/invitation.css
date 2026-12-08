@@ -1,0 +1,75 @@
+#aidea-christmas-invitation {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(360px, 92vw);
+  padding: 30px 24px 22px;
+  border: 1px solid #c5a360;
+  border-radius: 14px;
+  background: #fff8e9;
+  box-shadow: 0 12px 40px #14281f52;
+  color: #293e32;
+  text-align: center;
+  font: menu;
+  color-scheme: light;
+}
+#aidea-christmas-invitation::backdrop {
+  background: #14292155;
+}
+#aidea-christmas-invitation h2 {
+  margin: 0;
+  padding-top: 60px;
+  background: url("tree-logo.svg") center top / 52px 52px no-repeat;
+  font:
+    700 28px/1.25 system-ui, sans-serif;
+  color: #743139;
+}
+#aidea-christmas-invitation p {
+  margin: 10px 0 24px;
+  font-size: 15px;
+}
+#aidea-christmas-invitation .aidea-christmas-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+#aidea-christmas-invitation button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 13px;
+  border: 1px solid #c1ae8c;
+  border-radius: 7px;
+  background: #fffaf0;
+  color: #354637;
+  font: inherit;
+  font-style: normal;
+  line-height: 1.4;
+  cursor: pointer;
+}
+#aidea-christmas-invitation button.primary {
+  background: #8c343b;
+  color: white;
+  border-color: #8c343b;
+}
+#aidea-christmas-invitation button.close {
+  position: absolute;
+  inset: 7px 8px auto auto;
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+}
+#aidea-christmas-invitation button:focus-visible {
+  outline: 2px solid #486a5b;
+  outline-offset: 2px;
+}

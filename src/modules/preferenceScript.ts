@@ -1,3 +1,4 @@
+import { panelSkins } from "./contextPanel/skins/registry";
 import { createModelBudgetSettings } from "./contextPanel/modelBudgetSettings";
 import { getPanelDisposeSignal } from "./contextPanel/heightSync";
 import { config } from "../../package.json";
@@ -3683,6 +3684,11 @@ export async function bootstrapSettingTab(
       label: L[option.labelKey] || option.fallbackName,
       removable: false,
     })),
+    ...panelSkins.map((skin) => ({
+      value: skin.id,
+      label: skin.label(lang),
+      removable: false,
+    })),
     ...customComposerThemes.map((theme) => ({
       value: theme.id,
       label: theme.name,
@@ -3699,6 +3705,9 @@ export async function bootstrapSettingTab(
       normalizeThemeName(option.fallbackName),
     ]);
     return (
+      panelSkins.some(
+        (skin) => normalizeThemeName(skin.label(lang)) === normalized,
+      ) ||
       builtinNames.includes(normalized) ||
       customComposerThemes.some(
         (theme) => normalizeThemeName(theme.name) === normalized,
@@ -3989,7 +3998,7 @@ export async function bootstrapSettingTab(
     customThemeSaveBtn.textContent = L.composerThemeSave;
     customThemeSaveAsBtn.textContent = L.composerThemeSaveAs;
     customThemeDeleteBtn.textContent = L.composerThemeDelete;
-    const isBuiltInTheme = isBuiltinComposerTheme(composerThemeValue);
+    const isBuiltInTheme = !selected.removable;
     customThemeDeleteBtn.disabled = isBuiltInTheme;
     customThemeDeleteBtn.hidden = isBuiltInTheme;
     customThemeDeleteBtn.style.display = isBuiltInTheme ? "none" : "";
@@ -4014,6 +4023,20 @@ export async function bootstrapSettingTab(
     });
     refreshCustomThemeInputs();
   };
+  if (settingsDisposeSignal) {
+    const observer = Zotero.Prefs.registerObserver(
+      `${config.prefsPrefix}.composerTheme`,
+      () => {
+        const selection = normalizeComposerThemeSelection(getPref("composerTheme"), customComposerThemes);
+        if (selection === composerThemeValue) return;
+        composerThemeValue = selection;
+        themeEditorPalette = getEffectiveComposerThemePalette(selection, customComposerThemes, builtinThemeOverrides);
+        updateComposerThemeUi();
+      },
+      true,
+    );
+    settingsDisposeSignal.addEventListener("abort", () => Zotero.Prefs.unregisterObserver(observer), { once: true });
+  }
   composerThemeTrigger.addEventListener("click", (event) => {
     event.stopPropagation();
     const open = composerThemeMenu.style.display !== "none";

@@ -61,3 +61,7 @@ This folder implements the reader/library side-panel chat experience.
 - Route explicit publisher section labels locally, reuse prior section IDs only for ambiguous follow-ups, and fall back to normal retrieval when no label matches.
 - Treat local section matches as retrieval priorities; an exact native selection anchor is the only hard local scope.
 - Invalidate extracted context when the adapter's source revision changes instead of retaining successful attachment text for the entire process lifetime.
+
+## Removing a seasonal skin
+
+To retire the Christmas pack, remove its import and entry from `skins/registry.ts`, delete `skins/christmas.ts` and `addon/content/themes/christmas/`, and remove its pack-specific integration tests. The picker and the one-time invitation both read the registry. The invitation records a profile preference only when the user answers or dismisses it. A saved selection whose pack has been removed resolves to the default theme. The shared skin lifecycle releases pack-owned styling, animations and listeners when the theme changes or its panel closes.

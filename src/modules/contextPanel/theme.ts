@@ -1,5 +1,8 @@
 import { config } from "../../../package.json";
 
+import { getPanelDisposeSignal } from "./heightSync";
+import { findPanelSkin, syncPanelSkin } from "./skins/registry";
+
 export type BuiltinComposerThemeId =
   | "default"
   | "blue-porcelain"
@@ -10,7 +13,9 @@ export type BuiltinComposerThemeId =
   | "sakura-pink";
 
 export type ComposerThemeSelection =
-  BuiltinComposerThemeId | `custom:${string}`;
+  | BuiltinComposerThemeId
+  | `custom:${string}`
+  | `skin:${string}`;
 
 export type ComposerThemeLabelKey =
   | "composerThemeDefault"
@@ -711,6 +716,8 @@ export function normalizeComposerThemeSelection(
   if (BUILTIN_THEME_IDS.has(value as BuiltinComposerThemeId)) {
     return value as BuiltinComposerThemeId;
   }
+  const skin = findPanelSkin(value);
+  if (skin) return skin.id;
   if (value.startsWith("custom:")) {
     return customThemes.some((theme) => theme.id === value)
       ? (value as `custom:${string}`)
@@ -755,6 +762,7 @@ export function shouldApplyComposerThemeSurface(
   selection: ComposerThemeSelection,
   paletteValue: ComposerThemePalette,
 ): boolean {
+  if (findPanelSkin(selection)) return false;
   if (selection !== "default") return true;
   return !palettesEqual(paletteValue, BUILTIN_COMPOSER_THEME_PALETTES.default);
 }
@@ -809,6 +817,7 @@ export function applyComposerThemePaletteToRoot(
   for (const variable of THEME_CSS_VARIABLES) {
     root.style.removeProperty(variable);
   }
+  syncPanelSkin(root, selection);
   if (!surface) return;
   for (const [key, variable] of Object.entries(
     CSS_VARIABLE_BY_COLOR_KEY,
@@ -843,6 +852,25 @@ export function applyCurrentThemeToRoot(
   state = readCurrentPluginThemeState(),
 ): void {
   applyPluginThemeStateToRoot(root, state);
+}
+
+// Reader and library hosts can be detached while their panel is cached.
+const panelRoots = new WeakMap<Document, Map<Element, HTMLElement>>();
+
+export function attachPanelTheme(root: HTMLElement): void {
+  const doc = root.ownerDocument!;
+  const host = root.parentElement!;
+  const roots = panelRoots.get(doc) ?? new Map<Element, HTMLElement>();
+  panelRoots.set(doc, roots);
+  roots.set(host, root);
+  getPanelDisposeSignal(root)?.addEventListener(
+    "abort",
+    () => {
+      if (roots.get(host) === root) roots.delete(host);
+    },
+    { once: true },
+  );
+  applyCurrentThemeToRoot(root);
 }
 
 export function collectOpenPluginThemeDocuments(): Set<Document> {
@@ -898,6 +926,9 @@ export function applyPluginThemeStateToDocument(
   doc: Document,
   state: PluginThemeState,
 ): void {
+  for (const root of panelRoots.get(doc)?.values() ?? []) {
+    if (!root.isConnected) applyPluginThemeStateToRoot(root, state);
+  }
   doc
     .querySelectorAll(
       "#llm-main, .llm-selection-translate-wrap, .llm-update-notice-body",

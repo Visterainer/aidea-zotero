@@ -272,7 +272,11 @@ type DisposablePanelElement = Element & {
 export function getPanelDisposeSignal(
   el: Element | null | undefined,
 ): AbortSignal | undefined {
-  if (!el || typeof AbortController === "undefined") return undefined;
+  if (!el) return undefined;
+  const Controller: typeof AbortController | undefined =
+    el.ownerDocument?.defaultView?.AbortController ??
+    (typeof AbortController !== "undefined" ? AbortController : undefined);
+  if (!Controller) return undefined;
   const host = (el.closest?.(
     "#llm-reader-panel-host, #llm-library-panel-host",
   ) || el) as DisposablePanelElement;
@@ -280,7 +284,7 @@ export function getPanelDisposeSignal(
     !host.__llmDisposeController ||
     host.__llmDisposeController.signal.aborted
   ) {
-    host.__llmDisposeController = new AbortController();
+    host.__llmDisposeController = new Controller();
   }
   return host.__llmDisposeController.signal;
 }

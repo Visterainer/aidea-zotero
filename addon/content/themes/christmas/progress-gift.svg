@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+  <defs>
+    <linearGradient id="ncg-velvet" x1="0" y1="0" x2="1" y2=".82" gradientUnits="objectBoundingBox">
+      <stop stop-color="#be5960" />
+      <stop offset=".39" stop-color="#a33547" />
+      <stop offset="1" stop-color="#7a2038" />
+    </linearGradient>
+    <linearGradient id="ncg-side" x1="0" y1="0" x2="1" y2=".5">
+      <stop stop-color="#681d35" />
+      <stop offset="1" stop-color="#8f3346" />
+    </linearGradient>
+    <linearGradient id="ncg-gold" x1="0" y1=".15" x2="1" y2=".6">
+      <stop stop-color="#ae793f" />
+      <stop offset=".32" stop-color="#f7dba4" />
+      <stop offset=".65" stop-color="#e9bd78" />
+      <stop offset="1" stop-color="#bb884e" />
+    </linearGradient>
+    <linearGradient id="ncg-fold" x1=".08" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ffedc6" />
+      <stop offset=".34" stop-color="#f2cf91" />
+      <stop offset=".68" stop-color="#ce9e61" />
+      <stop offset="1" stop-color="#a46d3b" />
+    </linearGradient>
+    <linearGradient id="ncg-lid" x1="0" y1="0" x2=".9" y2=".9">
+      <stop stop-color="#d27677" />
+      <stop offset=".6" stop-color="#bf5260" />
+      <stop offset="1" stop-color="#a73b50" />
+    </linearGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5.35 18.15 28.5 20.9l10.65-5.1-.6 17.75q-.03.74-.81 1.13l-9.22 4.87q-.6.33-1.34.24L6.85 37.17q-.91-.13-.95-.98z" fill="url(#ncg-velvet)" stroke="#652438" stroke-width=".85" />
+    <path d="m28.35 21.28 10.4-5-.55 17.37q-.05.5-.64.84l-9.33 4.92z" fill="url(#ncg-side)" />
+    <path d="m5.88 21.65 22.45 3 10.52-5.4-.12 1.9-10.45 5.04-22.32-3.06z" fill="#542235" opacity=".42" />
+    <path d="m6.63 36.16 21.39 2.92" fill="none" stroke="#cc7374" stroke-width=".53" opacity=".8" />
+    <path d="m5.96 27.82 22.24 3.13 10.27-5.14-.08 1.74-10.25 5.17-22.13-3.14z" fill="#d1a465" />
+    <path d="m28.2 30.95 10.27-5.14-.08 1.74-10.25 5.17z" fill="#b4824b" />
+    <path d="m14.84 21.14 3.83.52-.08 16.52-3.65-.47z" fill="url(#ncg-gold)" />
+    <path d="m3.89 15.73 10.97-5.19q.44-.2 1-.16l24.13 3.09q.62.08.62.62l-.07 4.21q0 .42-.49.68l-11.3 5.53q-.41.2-.88.12L4.22 21.39q-.49-.07-.5-.56l-.23-4.3q-.03-.56.4-.8z" fill="url(#ncg-lid)" stroke="#772e41" stroke-width=".9" />
+    <path d="m4.26 16.37 24.19 3.19 11.52-5.44-.09 4.15-11.51 5.63L4.47 20.7z" fill="#ab3f51" />
+    <path d="m28.45 19.56 11.52-5.44-.09 4.15-11.51 5.63z" fill="#802c42" />
+    <path d="m4.97 16.51 23.22 3.05" fill="none" stroke="#e18886" stroke-width=".66" />
+    <path d="m13.82 17.55 11.56-5.86 4.08.52-11.72 5.9-.05 4.56-3.75-.53z" fill="url(#ncg-gold)" />
+    <path d="m20.46 12.58-7.58 2.07q-2.44.77-3.7 2.34l2.63-.22 1.13 1.72q2.03-2.77 7.87-4.63z" fill="#d3a366" stroke="#a67b49" stroke-width=".48" />
+    <path d="M21.02 12.17c4.12.23 7.75 2.81 9.28 6.93l-2.94-1.45-1.25 2.04c-.64-2.84-2.72-5.15-5.31-6.26z" fill="url(#ncg-fold)" stroke="#a77943" stroke-width=".56" />
+    <path fill-rule="evenodd" d="M20.9 12.62C17.5 7.17 12.55 2.52 7.97 2.99c-3.62.38-5.1 3.22-3.38 6.04 2.62 4.27 9.22 5.73 15.63 5.22zM16.5 11.51c-2.42-3.13-5.93-5.74-8.39-5.52-1.29.12-1.63 1.02-.82 2.06 1.6 2.04 5.49 3.18 9.21 3.46z" fill="url(#ncg-fold)" stroke="#a47646" stroke-width=".72" />
+    <path d="M6.02 4.24c2.49-1.72 6.14-.38 9.02 1.87" fill="none" stroke="#ffedc6" stroke-width=".79" />
+    <path fill-rule="evenodd" d="M20.51 12.77c1.05-5.54 4.72-10.23 8.8-11.11 3.99-.87 6.75 1.5 5.61 4.99-1.39 4.25-7.66 7.17-13.71 7.54zm3.16-1.84c3.7-1.22 7.25-3.72 7.91-5.75.35-1.06-.36-1.53-1.67-1.11-2.33.75-4.67 3.44-6.24 6.86z" fill="url(#ncg-fold)" stroke="#a47646" stroke-width=".75" />
+    <path d="M25.65 4.47c1.83-2.07 4.29-2.7 5.96-2.42" fill="none" stroke="#fff0ce" stroke-width=".83" />
+    <path d="M18.26 10.64q.27-.86 1.26-.82l2.55.13q.9.06 1.01.94l.29 2.53q.11.9-.85 1.15l-2.51.64q-.99.25-1.31-.61l-.76-2.3z" fill="url(#ncg-gold)" stroke="#a17546" stroke-width=".8" />
+  </g>
+</svg>

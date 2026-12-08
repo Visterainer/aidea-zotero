@@ -1097,6 +1097,14 @@ function advanceDisplayedProgress(session: TranslationSession): void {
   );
 }
 
+function setProgressState(
+  body: Element,
+  state: "idle" | "running" | "stopped" | "complete",
+): void {
+  const bar = body.querySelector<HTMLElement>(".llm-tr-progress-bar");
+  if (bar) bar.dataset.progressState = state;
+}
+
 /** Refresh progress bar time display (called by both poller and timer) */
 function _refreshProgressBar(session: TranslationSession, body: Element): void {
   const fill = body.querySelector(
@@ -1127,10 +1135,22 @@ function _refreshProgressBar(session: TranslationSession, body: Element): void {
       session.lastKnownTotalPages > 0
         ? ` | Page ${session.lastKnownCurrentPage}/${session.lastKnownTotalPages}`
         : "";
-    fill.textContent =
+    const label =
       pct > 0
         ? `${Math.round(pct)}%${pageText} | ${elapsedLabel}: ${elapsedStr} | ${remainLabel}: ${remainStr}`
         : "";
+    if (fill.textContent !== label) fill.textContent = label;
+    const bar = fill.parentElement;
+    if (bar) {
+      const value = String(Number(pct.toFixed(2)));
+      const text = label || "0%";
+      if (bar.getAttribute("aria-valuenow") !== value)
+        bar.setAttribute("aria-valuenow", value);
+      if (bar.getAttribute("aria-valuetext") !== text) {
+        bar.setAttribute("aria-valuetext", text);
+        bar.setAttribute("title", text);
+      }
+    }
   }
 }
 
@@ -1192,6 +1212,7 @@ function resetTranslationSessionUi(
   session.activeController = null;
   session.activeRequest = null;
   resetProgressTracking(session);
+  setProgressState(body, "idle");
   updateProgress(session, body, 0, "", { force: true });
   restoreTranslationControls(body);
 }
@@ -1943,8 +1964,12 @@ async function runTabTranslation(
       }
       case "state":
         if (event.state === "done") {
+          _stopProgressTimer(session);
           updateProgress(session, body, 100, "", { force: true });
+          setProgressState(body, "complete");
         } else if (event.state === "error") {
+          _stopProgressTimer(session);
+          setProgressState(body, "stopped");
           consoleLog(
             body,
             `❌ ${i18n.trError} - ${i18n.trLogSeeDetailsAbove}`,
@@ -1955,6 +1980,8 @@ async function runTabTranslation(
           lastStageLogged = "";
           consoleLog(body, `⏳ ${i18n.trLogEngineStarted}`, "info");
         } else if (event.state === "paused") {
+          _stopProgressTimer(session);
+          setProgressState(body, "stopped");
           consoleLog(body, `⏸ ${i18n.trLogPausedCached}`, "info");
         } else if (event.state === "idle") {
           resetTranslationSessionUi(session, body);
@@ -1978,6 +2005,7 @@ async function runTabTranslation(
   session.isPaused = false;
   session.translationStartTime = Date.now();
   resetProgressTracking(session);
+  setProgressState(body, "running");
   updateProgress(session, body, 0, "", { force: true });
   _startProgressTimer(session, body);
   if (startBtn) startBtn.style.display = "none";
@@ -2025,6 +2053,12 @@ async function runTabTranslation(
     consoleLog(body, `❌ ${i18n.trLogError(String(err))}`, "error");
   } finally {
     _stopProgressTimer(session);
+    // An early preflight return or a thrown launch error may have no state event.
+    if (
+      body.querySelector<HTMLElement>(".llm-tr-progress-bar")?.dataset
+        .progressState === "running"
+    )
+      setProgressState(body, "stopped");
     // A refused launch or pause may have produced nothing. Nonrecursive
     // removal is intentional: partial engine output must remain recoverable.
     if (controller.getState() !== "done") {

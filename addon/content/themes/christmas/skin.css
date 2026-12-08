@@ -1,0 +1,659 @@
+/* Original control dimensions, typography and spacing come from the panel stylesheet. */
+#llm-main[data-composer-theme="skin:christmas-ribbon"] {
+  --art-bow: url("bow.svg");
+  --art-star: url("star.svg");
+  --art-holly: url("holly.svg");
+  --art-crystals: url("crystals.svg");
+  --art-ball: url("ball.svg");
+  --art-mantel: url("mantel.svg");
+  --art-snowcap: url("snowcap.svg");
+  --art-twine: url("twine.svg");
+  --art-bells: url("bells.svg");
+  --tree-logo: url("tree-logo.svg");
+  --forest: url("forest.svg");
+  --wrap-light: #b94843;
+  --wrap-dark: #922f36;
+  --paper: #fff8e8;
+  --edge: #dfb574;
+  --foil: #f7d68e;
+  --thread: #e9ad67;
+  --parcel-band: rgba(255, 197, 114, 0.42);
+  --sticker: var(--art-bow);
+  --stamp: var(--art-holly);
+  --wrap-pattern: repeating-linear-gradient(
+    138deg,
+    transparent 0 9px,
+    #ffdfac0d 9px 11px
+  );
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] {
+  --hearth-paper: color-mix(in srgb, var(--material-background, Canvas) 96%, #c89d72);
+  --llm-ui-accent: #386b52;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-header-top {
+  position: relative;
+  isolation: isolate;
+  border-radius: 4px;
+  background-color: #24533e;
+  box-shadow:
+    inset 0 1px #d4bb7a,
+    inset 0 -1px #28553d;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-tab-btn.active {
+  background: linear-gradient(#fff1c9, #e8c986);
+  box-shadow: inset 0 0 0 1px #fff2c7;
+  color: #304e36;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-chat-shell {
+  isolation: isolate;
+  background:
+    var(--forest) right 3px bottom 4px / auto min(125px, 35%) no-repeat,
+    radial-gradient(ellipse at 88% 102%, #43665e, transparent 62%),
+    linear-gradient(145deg, #213d47, #294a52 57%, #314f51);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-chat-shell
+  :is(.llm-message-meta, .llm-welcome) {
+  --fill-tertiary: #d2e2df;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-message-meta
+  button:not(:disabled) {
+  filter: brightness(0) invert(1);
+  opacity: 0.72;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-message-meta
+  button:is(:hover, :focus-visible):not(:disabled) {
+  filter: none;
+  opacity: 1;
+  background-color: #e5ede7;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-messages {
+  position: relative;
+  z-index: 1;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.user:not(.llm-inline-editing) {
+  position: relative;
+  isolation: isolate;
+  color: #fffcf3;
+  border-radius: 9px 9px 4px 9px;
+  background:
+    var(--wrap-pattern),
+    linear-gradient(105deg, var(--wrap-light), var(--wrap-dark));
+  box-shadow:
+    inset 0 0 0 1px #94673e,
+    inset 0 0 0 2px var(--foil),
+    inset 0 -4px #0002,
+    0 2px 2px #6c502727;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.user:not(.llm-inline-editing)::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      270deg,
+      transparent 7px,
+      var(--foil) 7px 8px,
+      var(--parcel-band) 8px 11px,
+      transparent 11px
+    ),
+    linear-gradient(
+      180deg,
+      #ffdda724 0 5px,
+      #fff0b988 5px 6px,
+      #48232355 6px 7px,
+      transparent 7px
+    );
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.user:not(.llm-inline-editing)::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  width: 39px;
+  height: 26px;
+  right: 6px;
+  top: -13px;
+  background: var(--sticker) center/contain no-repeat;
+  filter: drop-shadow(0 1px 1px #633d3155);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-bubble.assistant {
+  position: relative;
+  padding-bottom: 22px;
+  isolation: isolate;
+  overflow: clip;
+  overflow-clip-margin: 8px;
+  background: transparent;
+  color: #343d36;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-bubble.assistant::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: -5px -8px -6px;
+  z-index: -1;
+  border-radius: 9px;
+  background:
+    url("tree-gifts.svg") right 6px bottom 4px / 44px 21px no-repeat,
+    url("gift-sprig.svg") left 6px bottom 9.5px / 18px 10px no-repeat,
+    linear-gradient(90deg, #7e9a89, #cbbd92) left 27px bottom 14px /
+      max(0px, calc(100% - 80px)) 1px no-repeat,
+    linear-gradient(90deg, #d5b67a80 0 2px, transparent 2px) 3px 3px /
+      calc(100% - 6px) calc(100% - 6px) no-repeat,
+    linear-gradient(115deg, #ffffff85, transparent 65%),
+    var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    inset 0 0 0 3px #fffaf1,
+    inset 0 0 0 4px #dfcfaa75,
+    0 2px 3px #755e3820;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-bubble.assistant::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 38px;
+  height: 23px;
+  right: 0;
+  top: -10px;
+  background: var(--stamp) center/contain no-repeat;
+  filter: drop-shadow(0 1px 0 #fff);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-model-name {
+  color: #79603f;
+}
+/* Each built-in prompt keeps its original button and label. The lid and topper
+   are painted outside the text area, including when the row wraps. */
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id] {
+  --box-light: #c34c45;
+  --box-dark: #933632;
+  --box-edge: #864335;
+  --box-ink: #fff8e8;
+  --band: #f0c772;
+  --band-edge: #ae763d;
+  --band-x: 5px;
+  --band-width: 5px;
+  --motif: repeating-linear-gradient(
+    126deg,
+    transparent 0 7px,
+    #ffd69e12 7px 8px
+  );
+  --topper: var(--art-bow);
+  --top-width: 21px;
+  --top-height: 13px;
+  --top-angle: -10deg;
+  --ribbon: linear-gradient(
+    90deg,
+    transparent var(--band-x),
+    var(--band-edge) var(--band-x),
+    var(--band) calc(var(--band-x) + 1px),
+    var(--band) calc(var(--band-x) + var(--band-width) - 1px),
+    var(--band-edge) calc(var(--band-x) + var(--band-width)),
+    transparent 0
+  );
+  overflow: visible;
+  border-radius: 3px 3px 5px 5px;
+  border-color: var(--box-edge);
+  color: var(--box-ink);
+  background:
+    var(--ribbon), var(--motif),
+    linear-gradient(155deg, var(--box-light), var(--box-dark));
+  box-shadow:
+    inset 1px 0 #ffffff35,
+    inset 0 -2px #30241533,
+    0 1px 1px #4e342625;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id]::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: -1px -1px auto;
+  height: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--box-edge);
+  border-radius: 3px 3px 1px 1px;
+  background:
+    var(--ribbon), linear-gradient(#ffffff30, transparent), var(--box-light);
+  box-shadow:
+    inset 0 1px #fff5ca77,
+    0 1px #3a241e44;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: var(--top-width);
+  height: var(--top-height);
+  top: max(-8px, calc(4px - var(--top-height)));
+  left: clamp(
+    0px,
+    calc(var(--band-x) - var(--top-width) / 2 + 3px),
+    calc(100% - var(--top-width))
+  );
+  transform: rotate(var(--top-angle));
+  background: var(--topper) center / contain no-repeat;
+  filter: drop-shadow(0 0.6px 0.4px #573f384d);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id="summarize"] {
+  --box-light: #367458;
+  --box-dark: #285644;
+  --box-edge: #355442;
+  --band: #c9d1a7;
+  --band-edge: #789980;
+  --band-x: calc(100% - 10px);
+  --motif:
+    repeating-linear-gradient(0deg, transparent 0 8px, #e6be7c26 8px 10px),
+    repeating-linear-gradient(90deg, transparent 0 7px, #163b3c4d 7px 10px);
+  --topper: var(--art-holly);
+  --top-width: 20px;
+  --top-height: 15px;
+  --top-angle: 8deg;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id="key-points"] {
+  --box-light: #4c6384;
+  --box-dark: #354666;
+  --box-edge: #4d5063;
+  --band: #ebc982;
+  --band-edge: #ad915f;
+  --band-x: calc(100% - 10px);
+  --band-width: 3px;
+  --motif: radial-gradient(circle, #ffe2a376 0.7px, transparent 1px) 1px 3px /
+    12px 12px;
+  --topper: var(--art-star);
+  --top-width: 16px;
+  --top-height: 16px;
+  --top-angle: 14deg;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id="methodology"] {
+  --box-light: #f0dbac;
+  --box-dark: #e4c798;
+  --box-edge: #b29664;
+  --box-ink: #513f2c;
+  --band: #926a40;
+  --band-edge: #c9a46b;
+  --band-x: 5px;
+  --band-width: 2px;
+  --motif: repeating-linear-gradient(
+    150deg,
+    transparent 0 5px,
+    #9276460c 5px 6px
+  );
+  --topper: var(--art-twine);
+  --top-width: 21px;
+  --top-height: 13px;
+  --top-angle: -13deg;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id="limitations"] {
+  --box-light: #fcf2de;
+  --box-dark: #f1d8c6;
+  --box-edge: #b78578;
+  --box-ink: #703c3d;
+  --band: #f8e2ae;
+  --band-edge: #b18e5d;
+  --band-x: calc(100% - 9px);
+  --band-width: 3px;
+  --motif: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    #bd56502e 6px 9px,
+    transparent 9px 11px
+  );
+  --topper: var(--art-bells);
+  --top-width: 17px;
+  --top-height: 16px;
+  --top-angle: 8deg;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id]:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-shortcuts
+  > [data-shortcut-id]:focus-visible {
+  outline: 2px solid #315f51;
+  outline-offset: 2px;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section {
+  isolation: isolate;
+  border-color: #486352;
+  background: linear-gradient(110deg, #1e483a, #2d5646 55%, #193e34);
+  box-shadow: inset 0 0 0 1px #d5b57965, 0 2px 4px #18382d22;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::before,
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::before {
+  inset: -4px 4px auto;
+  height: 9px;
+  background: var(--art-snowcap) center / 100% 100% no-repeat;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section::after {
+  inset: 0 12px auto auto;
+  width: min(23%, 136px);
+  height: 29px;
+  background: var(--art-mantel) right top / contain no-repeat;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews :is(.llm-selected-context-header, .llm-image-preview-header) {
+  border-radius: 5px;
+  background: var(--hearth-paper);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews .llm-paper-context-current .llm-selected-context-header {
+  background: #244c3f;
+  box-shadow: inset 2px 0 #d3b27d;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews #llm-paper-context-list .llm-paper-context-current .llm-paper-context-chip-label {
+  display: block;
+  background: transparent;
+  color: #faf3de;
+  line-height: calc(var(--llm-composer-font-size) * 1.25);
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-context-previews .llm-paper-context-current .llm-remove-img-btn {
+  color: #d7ded0;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input {
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: var(--hearth-paper);
+  box-shadow: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input::placeholder {
+  color: inherit;
+  opacity: 0.78;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input:focus {
+  border-color: transparent;
+  box-shadow: inset 2px 0 #a58149;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-input-section:has(.llm-input:focus) {
+  border-color: #9d8657;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions {
+  position: relative;
+  isolation: isolate;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--llm-composer-gap) - 1px) 0 -2px;
+  border-radius: 0 0 8px 8px;
+  background: var(--hearth-paper);
+  pointer-events: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: -2px 9px auto;
+  height: 1px;
+  background: color-mix(in srgb, #aa926a 32%, var(--hearth-paper));
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel) {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 78%, #85857955 0, transparent 48%);
+  border-color: transparent;
+  box-shadow: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel)::before {
+  width: 35px;
+  height: 35px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  mask: none;
+  -webkit-mask: none;
+  background: var(--art-ball) center/contain no-repeat;
+  filter: drop-shadow(0 1px 1px #48616b88);
+  transition: filter 0.14s;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] :is(#llm-send, #llm-cancel):hover::before {
+  filter: drop-shadow(0 1px 3px #6799a7);
+}
+
+#llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::before,
+#llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::after {
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::before {
+  background: radial-gradient(circle at 32% 23%, #fff 4%, #f2fafb 42%, #d7eaee 70%, #accdd4 90%, #91b5c0);
+  box-shadow: inset 0 0 0 1px #94b9c5, inset 0 -2px 3px #84aab94d;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--art-crystals) center / 92% 92% no-repeat;
+  pointer-events: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-bubble.assistant.streaming [data-streaming-content]::after {
+  display: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-skeleton-bar { animation: none; }
+}
+@keyframes aidea-snow-surface {
+  from { transform: translate(-50%, -50%) rotate(0turn); }
+  to { transform: translate(-50%, -50%) rotate(1turn); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #llm-main[data-composer-theme="skin:christmas-ribbon"] #llm-cancel::after {
+    animation: aidea-snow-surface 3.8s linear infinite;
+  }
+}
+
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-shortcut-btn:focus-visible {
+  outline: 2px solid #b9793e;
+  outline-offset: -2px;
+}
+
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-header-icon {
+  content: var(--tree-logo);
+  cursor: pointer;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-header-top
+  :is(.llm-btn-icon, .llm-history-new, .llm-history-toggle) {
+  color: #faedce;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-tab-nav {
+  background: #315848;
+  border-color: #698575;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-tab-btn:not(.active) {
+  color: #fff5df;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .llm-tab-btn:hover:not(.active) {
+  background: #426655;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]::before,
+#llm-main[data-composer-theme="skin:christmas-ribbon"]::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #33604e 12%,
+    #c2a269 43%,
+    #a6443d 64%,
+    #315b4b 90%,
+    transparent
+  );
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] > .aidea-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: calc(var(--llm-z-composer-wrapper, 20) + 1);
+  pointer-events: none;
+  user-select: none;
+  border-radius: inherit;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .aidea-snowball-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 125;
+  pointer-events: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .aidea-snowball {
+  position: absolute;
+  z-index: 125;
+  left: 0;
+  top: 0;
+  width: 30px;
+  height: 30px;
+  background: var(--art-ball) center/contain no-repeat;
+  pointer-events: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .aidea-snowburst {
+  position: absolute;
+  z-index: 125;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  background: #f8ffff;
+  pointer-events: none;
+}
+
+/* The native progress bar owns the translation state and its accessible text. */
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-tr-progress-bar {
+  overflow: visible;
+  background: transparent;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  .aidea-progress-stage ~ .llm-tr-progress-fill {
+  display: none;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"]
+  #llm-tr-sec-exec-toggle[aria-expanded="true"][data-aidea-progress-label]::after {
+  content: attr(data-aidea-progress-label);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: transparent;
+  color: var(--fill-secondary);
+  font-size: var(--llm-fs-11, 11px);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+#llm-main[data-composer-theme="skin:christmas-ribbon"] .aidea-progress-stage {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 44px;
+  transform: translateY(-50%);
+  isolation: isolate;
+  pointer-events: none;
+  user-select: none;
+}
+.aidea-progress-stage .aidea-progress-rail {
+  --diamond: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M.6 4 4 .6 7.4 4 4 7.4Z' fill='%23e3d6ba' stroke='%23ad9875' stroke-width='.8'/%3E%3C/svg%3E");
+  position: absolute;
+  inset-inline: 17px;
+  top: 50%;
+  height: 2.5px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: linear-gradient(#b7a27e, #e5dac2);
+}
+.aidea-progress-stage .aidea-progress-rail::before {
+  content: "";
+  position: absolute;
+  inset: -3px -3px;
+  background:
+    var(--diamond) 25% center / 4px 4px no-repeat,
+    var(--diamond) 50% center / 4px 4px no-repeat,
+    var(--diamond) 75% center / 4px 4px no-repeat,
+    var(--diamond) right center / 6px 6px no-repeat;
+}
+.aidea-progress-stage .aidea-progress-ribbon {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  width: var(--aidea-progress, 0%);
+  height: 11px;
+  overflow: hidden;
+  transform: translateY(-50%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, min(4px, 45%) 50%);
+  background:
+    linear-gradient(#ffedb5cc, #ffedb5cc) left top 1px / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, #945e2780 0 1.5px, transparent 1.5px 4px) left bottom 1px / 100% 1px no-repeat,
+    repeating-linear-gradient(111deg, transparent 0 3px, #fff2bc40 3px 3.5px, transparent 3.5px 4px),
+    linear-gradient(#ba852e, #edc970 11%, #f5d890 29%, #e8bb61 48%, #d4a14b 74%, #deb467 91%, #a27636);
+}
+.aidea-progress-stage .aidea-progress-ribbon::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--aidea-progress-gleam, -80px);
+  width: 74px;
+  background: linear-gradient(110deg, transparent 4%, #fff0bb33 27%, #fff7dcd4 49%, #fff1c1a6 59%, transparent 96%);
+}
+.aidea-progress-stage .aidea-progress-gift {
+  position: absolute;
+  inset-inline-start: var(--aidea-progress, 0%);
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  max-width: none;
+  transform-origin: center 75%;
+  transform: translate(var(--gift-center-x, -50%), -56%) translateY(var(--aidea-progress-lift, 0px)) rotate(var(--aidea-progress-tilt, 0deg));
+  filter: drop-shadow(0 1px 0 #5b371c33);
+}
+.aidea-progress-stage .aidea-progress-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.aidea-progress-stage:dir(rtl) {
+  --gift-center-x: 50%;
+}
+.aidea-progress-stage:dir(rtl) .aidea-progress-rail::before,
+.aidea-progress-stage:dir(rtl) .aidea-progress-ribbon {
+  transform: scaleX(-1);
+}
+.aidea-progress-stage:dir(rtl) .aidea-progress-ribbon {
+  transform: translateY(-50%) scaleX(-1);
+}
+.aidea-progress-stage:dir(rtl) .aidea-progress-ribbon::after {
+  left: var(--aidea-progress-gleam, -80px);
+  right: auto;
+}

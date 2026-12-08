@@ -14,7 +14,7 @@ import {
   createLanguagePair,
 } from "../pdfTranslator/translationFields";
 import { pickChatInputPlaceholder } from "./placeholderTips";
-import { applyCurrentThemeToRoot } from "./theme";
+import { attachPanelTheme } from "./theme";
 import { getPanelDisposeSignal } from "./heightSync";
 
 type PanelTab = "discussion" | "translate" | "setting";
@@ -146,7 +146,6 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     conversationItemId > 0 ? `${conversationItemId}` : "";
   container.dataset.libraryId = hasItem && item ? `${item.libraryID}` : "";
   container.dataset.activeTab = initialActiveTab;
-  applyCurrentThemeToRoot(container);
 
   // ═══════════════════════════════════════════════════════════
   // Tab Navigation
@@ -891,6 +890,13 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     },
   );
   const trProgressBarOuter = createElement(doc, "div", "llm-tr-progress-bar");
+  trProgressBarOuter.setAttribute("role", "progressbar");
+  trProgressBarOuter.setAttribute("aria-label", i18n.trSectionExecute);
+  trProgressBarOuter.setAttribute("aria-valuemin", "0");
+  trProgressBarOuter.setAttribute("aria-valuemax", "100");
+  trProgressBarOuter.setAttribute("aria-valuenow", "0");
+  trProgressBarOuter.setAttribute("aria-valuetext", "0%");
+  trProgressBarOuter.dataset.progressState = "idle";
   const trProgressBarInner = createElement(doc, "div", "llm-tr-progress-fill", {
     id: "llm-tr-progress-fill",
   });
@@ -1661,6 +1667,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   });
   container.appendChild(statusLine);
   body.appendChild(container);
+  attachPanelTheme(container);
 
   // ═══════════════════════════════════════════════════════════
   // Tab switching logic

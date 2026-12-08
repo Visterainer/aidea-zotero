@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="126" viewBox="0 0 248 126">
+<defs>
+  <g id="fir" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-2-6h4v10h-4z" fill="#805d40"/>
+    <path d="M0-83Q-3-69-10-60l5-1q-4 9-12 17l7-2q-6 11-14 18l9-2q-6 10-16 19Q-3-2 30-11q-9-6-16-18l9 3q-10-9-15-21l8 3q-8-8-13-19l6 2Q3-74 0-83Z" fill="#326453" stroke="#265747" stroke-width="1.1"/>
+    <g fill="none" stroke="#e5e4cc" stroke-width="1.2"><path d="m0-79-5 14 4-3m3-2 4 8M-4-56l-7 9 5-2m8-12 8 12m-15 9-11 11 9-3m10-10 13 13-7-2m-15 7-13 12 9-2m13-11 13 13"/></g>
+    <path d="M-7-61q4 7 15 7M-12-46q8 9 23 9m-32 7q14 13 40 10" stroke="#d2b079" stroke-width="1.2" fill="none"/>
+    <g fill="#d88c66"><circle cx="-6" cy="-54" r="2"/><circle cx="8" cy="-41" r="2"/><circle cx="-13" cy="-25" r="2.4"/><circle cx="11" cy="-18" r="2.2"/></g>
+  </g>
+  <g id="distant" fill="#cbd5c6"><path d="m0-49-7 15 3-1-9 14 5-2-10 16 15-2v7h4v-7l16 2-11-16 6 2-10-14 4 1z"/></g>
+</defs>
+<path d="M2 108q26-22 54-19t62-11q40-15 64-5t65 3q-4 13-2 30-23 6-44 6-35 7-59 3-45-8-77-3-43 5-63-4Z" fill="#eceddf"/>
+<use href="#distant" x="78" y="93"/><use href="#distant" x="93" y="95"/><use href="#distant" x="224" y="87"/>
+<g fill="none" stroke="#c6c4a8" stroke-width=".85"><path d="M4 107q35-15 55-10m-28 9 15-3m14 3q21-8 44-6m67 0q31-8 59-4m-17 4 18-2"/></g>
+<use href="#fir" transform="translate(126 103) scale(.59)"/><use href="#fir" transform="translate(188 104) scale(.74)"/><use href="#fir" transform="translate(153 106)"/>
+<path d="m153 16 1.7 4.4 4.5.4-3.5 2.8 1.2 4.4-3.9-2.5-3.9 2.5 1.2-4.4-3.6-2.8 4.6-.4Z" fill="#bd914a"/>
+<g stroke-linejoin="round"><path d="m165 107 11-2 9 2v8l-11 2-9-3Z" fill="#ae5050"/><path d="m170 106 10 2v7" stroke="#f5d095" fill="none"/><path d="m181 111 8-2 7 1v6l-8 2-7-2Z" fill="#ceb17d"/><path d="m185 110 6 2v5" stroke="#80613d" fill="none"/></g>
+<g fill="#c4a060"><path d="m103 41 1 3 3 1-3 1-1 3-1-3-3-1 3-1zm99-19 1 4 3 1-3 1-1 4-1-4-3-1 3-1Z"/><circle cx="122" cy="32" r="1"/><circle cx="212" cy="40" r="1"/></g></svg>

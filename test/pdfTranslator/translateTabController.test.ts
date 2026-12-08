@@ -62,6 +62,7 @@ class Control {
   style: Record<string, string> = {};
   attrs: Record<string, string> = {};
   children: Control[] = [];
+  parentElement?: Control;
   textContent = "";
   onTitle?: (path: string) => void;
   set title(path: string) {
@@ -83,6 +84,9 @@ class Control {
   }
   setAttribute(key: string, value: string) {
     this.attrs[key] = value;
+  }
+  getAttribute(key: string) {
+    return this.attrs[key] ?? null;
   }
   addEventListener(type: string, fn: () => Promise<void>) {
     if (type === "click") this.click = fn;
@@ -222,6 +226,7 @@ describe("Translate tab job ownership", function () {
       "clear",
       "pause",
       "pdf-name",
+      "progress-fill",
       "pick-file",
       "console",
       "console-toggle",
@@ -240,6 +245,9 @@ describe("Translate tab job ownership", function () {
     const controls = new Map(
       [...Object.values(fields), show].map((c) => [`#${c.id}`, c]),
     );
+    const progressBar = new Control();
+    controls.set(".llm-tr-progress-bar", progressBar);
+    fields["progress-fill"].parentElement = progressBar;
     const body = {
       querySelector: (selector: string) => controls.get(selector) ?? null,
       ownerDocument: {
@@ -294,6 +302,7 @@ describe("Translate tab job ownership", function () {
     );
     return {
       fields,
+      progressBar,
       refreshSource: (item: typeof selected | null) =>
         tab.refreshTranslatePdfSource(
           body as unknown as Element,
@@ -390,7 +399,77 @@ describe("Translate tab job ownership", function () {
       imported.map((item) => item.parentItemID),
       [22],
     );
+    assert.equal(p.progressBar.dataset.progressState, "complete");
+    assert.equal(p.progressBar.getAttribute("aria-valuenow"), "100");
+    const finished = p.fields["progress-fill"].textContent;
+    assert.match(finished, /^100% \| Elapsed: .+ \| Remaining: 00:00$/);
+    assert.equal(p.progressBar.getAttribute("aria-valuetext"), finished);
   });
+
+  for (const stop of ["pause", "error"] as const) {
+    it(`freezes the native translation progress on ${stop} and clears it on reset`, async function () {
+      const running = gate();
+      const finished = gate();
+      let controller!: Controller;
+      const p = panel(async (c) => {
+        controller = c;
+        c.setState("running");
+        c.emit({
+          type: "progress",
+          data: {
+            status: "running",
+            progress: 25,
+            current: 2,
+            total: 8,
+            message: "",
+          },
+        });
+        running.open();
+        await finished.wait;
+      });
+      const fill = p.fields["progress-fill"];
+      const bar = p.progressBar;
+      await p.select(selected);
+      const run = p.fields.start.click();
+      try {
+        await running.wait;
+        assert.equal(bar.dataset.progressState, "running");
+        // The tab updates its displayed percentage on a 250ms timer.
+        for (let i = 0; !fill.textContent && i < 100; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.match(
+          fill.textContent,
+          /^\d+% \| Page 2\/8 \| Elapsed: .+ \| Remaining: .+$/,
+        );
+        assert.equal(bar.getAttribute("aria-valuetext"), fill.textContent);
+        assert.closeTo(
+          Number(bar.getAttribute("aria-valuenow")),
+          parseFloat(fill.style.width),
+          0.5,
+        );
+        assert.isAbove(parseFloat(fill.style.width), 0);
+        if (stop === "pause") await p.fields.pause.click();
+        else controller.setState("error");
+        const value = bar.getAttribute("aria-valuenow");
+        const label = fill.textContent;
+        assert.equal(bar.dataset.progressState, "stopped");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.equal(fill.textContent, label);
+        assert.equal(bar.getAttribute("aria-valuetext"), label);
+        assert.equal(bar.getAttribute("aria-valuenow"), value);
+      } finally {
+        finished.open();
+        await run;
+      }
+      await p.fields.clear.click();
+      assert.equal(bar.dataset.progressState, "idle");
+      assert.equal(bar.getAttribute("aria-valuenow"), "0");
+      assert.equal(bar.getAttribute("aria-valuetext"), "0%");
+      assert.equal(fill.textContent, "");
+      assert.equal(fill.style.width, "0%");
+    });
+  }
 
   it("pins file and parent at Start; another tab and a queue job cannot enter during attachment lookup", async function () {
     const hold = gate(),
@@ -495,6 +574,9 @@ describe("Translate tab job ownership", function () {
     assert.equal(p.fields.start.style.display, "");
     assert.equal(p.fields.pause.style.display, "none");
     assert.include(p.logs(), "env changed");
+    assert.equal(p.progressBar.dataset.progressState, "stopped");
+    assert.equal(p.progressBar.getAttribute("aria-valuenow"), "0");
+    assert.equal(p.progressBar.getAttribute("aria-valuetext"), "0%");
     assert.isFalse(job.isTranslationRunning());
   });
 
