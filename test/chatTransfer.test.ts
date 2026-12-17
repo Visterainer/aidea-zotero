@@ -26,6 +26,7 @@ import {
 } from "../src/utils/chatTransfer";
 import { parseChatArchive } from "../src/utils/chatTransferFormat";
 import {
+  MAX_RESOURCE_BYTES,
   packChatBundle,
   readChatBundle,
   resourceHash,
@@ -491,7 +492,7 @@ describe("chat archive migration and merging (real SQLite)", function () {
     assert.equal(f.db.prepare(`SELECT count(*) AS n FROM ${M}`).get()!.n, 2);
   });
 
-  it("rejects duplicate ZIP filenames and oversized expansion before extraction", async function () {
+  it("rejects duplicate ZIP filenames", async function () {
     const duplicate = zipSync({
       "chat.json": new Uint8Array(),
       "copy.json": new Uint8Array(),
@@ -508,6 +509,10 @@ describe("chat archive migration and merging (real SQLite)", function () {
       error = String(e);
     }
     assert.include(error, "Duplicate ZIP");
+  });
+
+  it("rejects forged ZIP size metadata", async function () {
+    // fflate >= 0.8.4 can reject impossible DEFLATE ratios before our filter.
     const oversized = zipSync({
       ["resources/" + "a".repeat(64)]: new Uint8Array(),
     });
@@ -523,7 +528,24 @@ describe("chat archive migration and merging (real SQLite)", function () {
           33 * 1024 * 1024,
           true,
         );
-    error = "";
+    let error = "";
+    try {
+      await readChatBundle(oversized);
+    } catch (e) {
+      error = String(e);
+    }
+    assert.match(error, /invalid zip data|expansion limit/i);
+  });
+
+  it("enforces the resource limit on a valid compressed entry before extraction", async function () {
+    const oversized = zipSync(
+      {
+        ["resources/" + "a".repeat(64)]: new Uint8Array(MAX_RESOURCE_BYTES + 1),
+      },
+      { level: 1 },
+    );
+    assert.isBelow(oversized.length, MAX_RESOURCE_BYTES);
+    let error = "";
     try {
       await readChatBundle(oversized);
     } catch (e) {
