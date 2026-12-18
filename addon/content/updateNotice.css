@@ -1,28 +1,41 @@
 #aidea-update-notice {
-  --notice-paper: #fffefb;
-  --notice-ink: #252b28;
-  --notice-subtle: #52605a;
-  --notice-tray: #f6f7f4;
-  --notice-line: #d8dfda;
-  --notice-berry: #813d48;
-  --notice-pine: #29665b;
-  --notice-button-ink: #fff;
-  --notice-inactive: #747e78;
+  --notice-paper: #fff;
+  --notice-ink: #1f2328;
+  --notice-title: #111827;
+  --notice-subtle: #374151;
+  --notice-bar: #f6f6f7;
+  --notice-line: #0002;
+  --notice-accent: #0b8076;
+  --notice-heading: #0f766e;
+  --notice-panel: rgba(99, 102, 241, 0.055);
+  --notice-border: rgba(99, 102, 241, 0.18);
+  --notice-alert: #b91c1c;
+  --notice-alert-bg: rgba(220, 38, 38, 0.08);
+  --notice-alert-line: #dc2626;
   inset: 0;
   position: fixed;
   margin: auto;
   padding: 0;
   box-sizing: border-box;
-  width: min(520px, calc(100% - 24px));
+  width: min(722px, calc(100% - 24px));
   max-height: calc(100% - 24px);
-  overflow: auto;
+  overflow: hidden;
   background: var(--notice-paper);
   color: var(--notice-ink);
   border: 1px solid var(--notice-line);
   border-radius: 12px;
-  box-shadow: 0 12px 40px #14281f42;
-  font: menu;
-  font-style: normal;
+  box-shadow: 0 7px 24px #12263926;
+  font:
+    13px/1.25 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#aidea-update-notice[open] {
+  display: flex;
+  flex-direction: column;
 }
 #aidea-update-notice * {
   box-sizing: border-box;
@@ -30,46 +43,34 @@
 #aidea-update-notice::backdrop {
   background: #14292148;
 }
-#aidea-update-notice .notice-bar,
-#aidea-update-notice .notice-actions,
-#aidea-update-notice .notice-skin,
-#aidea-update-greeting {
+#aidea-update-notice .notice-bar {
+  position: relative;
+  flex: none;
   display: flex;
   align-items: center;
-}
-#aidea-update-notice .notice-bar {
-  justify-content: space-between;
-  background: var(--notice-tray);
+  justify-content: center;
+  min-height: 34px;
+  padding: 5px 42px;
+  background: var(--notice-bar);
   border-bottom: 1px solid var(--notice-line);
-  padding: 0 12px;
-  min-height: 40px;
-}
-#aidea-update-notice .notice-app {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
+  text-align: center;
+  color: var(--notice-subtle);
   font-weight: 600;
-}
-#aidea-update-notice .notice-app::before {
-  content: "A";
-  color: var(--notice-button-ink);
-  background: var(--notice-pine);
-  border-radius: 5px;
-  padding: 2px 5px;
-  font:
-    600 14px/1.1 Georgia,
-    serif;
 }
 #aidea-update-notice button {
   appearance: none;
-  box-sizing: border-box;
+  /* Zotero's default button height cap clips the Mac close target. */
+  max-height: none;
   font: inherit;
   cursor: pointer;
   margin: 0;
   line-height: 1.35;
 }
-#aidea-update-close {
+#aidea-update-notice #aidea-update-close {
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 50%;
+  transform: translateY(-50%);
   display: grid;
   place-items: center;
   background: transparent;
@@ -79,144 +80,141 @@
   width: 32px;
   height: 32px;
   padding: 0;
-}
-#aidea-update-notice #aidea-update-close {
   font-size: 21px;
 }
 #aidea-update-close:hover {
   background: var(--notice-line);
 }
+#aidea-update-notice .notice-mac #aidea-update-close {
+  right: auto;
+  left: 5px;
+  font:
+    600 12px/1 Arial,
+    sans-serif;
+  background: radial-gradient(circle, #ff5f57 5.5px, transparent 6.5px);
+  color: transparent;
+}
+#aidea-update-notice
+  .notice-mac
+  #aidea-update-close:is(:hover, :focus-visible) {
+  color: #68170d;
+}
 #aidea-update-notice .notice-content {
-  padding: 22px clamp(14px, 5%, 30px) 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 24px 8px;
+}
+#aidea-update-notice .notice-eyebrow {
+  margin-bottom: 8px;
+  color: var(--notice-accent);
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
 }
 #aidea-update-title {
-  margin: 0;
-  text-align: center;
+  margin: 0 0 14px;
+  color: var(--notice-title);
   font:
-    650 22px/1.3 system-ui,
+    750 19px/1.3 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
     sans-serif;
 }
-#aidea-update-greeting {
-  justify-content: center;
-  gap: 10px;
-  margin: 0;
-  padding: 8px 0 19px;
-  color: var(--notice-berry);
-  border-bottom: 1px solid var(--notice-line);
-  text-align: center;
-  font:
-    600 19px/1.4 system-ui,
-    sans-serif;
+#aidea-update-lead {
+  margin: 0 0 16px;
+  color: var(--notice-subtle);
+  font-weight: 650;
+  line-height: 1.55;
 }
-#aidea-update-greeting .ornament {
-  flex: none;
-  font-size: 15px;
+#aidea-update-notice .notice-changes {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--notice-border);
+  border-radius: 8px;
+  background: var(--notice-panel);
+}
+#aidea-update-notice .notice-changes h3 {
+  margin: 0 0 7px;
+  color: var(--notice-heading);
+  font-weight: 750;
+  font-size: 12px;
+}
+#aidea-update-notice .notice-changes p {
+  margin: 0 0 9px;
+  line-height: 1.58;
+}
+#aidea-update-notice .notice-changes strong {
+  font-weight: 750;
+}
+#aidea-update-notice bdi {
   white-space: nowrap;
 }
-#aidea-update-wish {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-#aidea-update-notice .notice-skin {
-  gap: 11px;
-  padding: 17px 0 10px;
-  cursor: pointer;
-}
-#aidea-update-notice .notice-skin img {
-  width: 34px;
-  height: 39px;
-  flex: none;
-  object-fit: contain;
-}
-#aidea-update-notice .notice-skin-text {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  line-height: 1.45;
-}
-#aidea-update-skin-hint {
-  font-size: 13px;
-  color: var(--notice-subtle);
-}
 #aidea-update-restart {
-  margin: 1px 0 8px;
-  padding: 9px 12px;
-  border-inline-start: 2px solid #b39155;
-  background: var(--notice-tray);
-  color: var(--notice-ink);
-  font-size: 13px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-#aidea-update-notice #aidea-update-skin {
-  appearance: none;
-  position: relative;
-  box-sizing: border-box;
-  flex: none;
-  background: var(--notice-inactive);
-  border: 0;
-  border-radius: 20px;
-  margin: 0;
-  padding: 0;
-  width: 37px;
-  height: 22px;
-  cursor: pointer;
-}
-#aidea-update-notice #aidea-update-skin:checked {
-  background: var(--notice-pine);
-}
-#aidea-update-skin::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 3px;
-  inset-inline-start: 3px;
-  width: 16px;
-  height: 16px;
-  background: white;
-  border: 1px solid #0002;
-  border-radius: 50%;
-}
-#aidea-update-skin:checked::before {
-  inset-inline-start: 18px;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--notice-alert-line);
+  border-radius: 6px;
+  background: var(--notice-alert-bg);
+  color: var(--notice-alert);
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.5;
 }
 #aidea-update-notice .notice-actions {
+  flex: none;
+  display: flex;
   justify-content: flex-end;
-  padding: 8px clamp(14px, 5%, 30px) 18px;
+  padding: 10px 12px 12px;
 }
-#aidea-update-confirm {
+#aidea-update-notice #aidea-update-confirm {
   min-width: 86px;
-  min-height: 35px;
-  padding: 6px 16px;
-  border: 0;
+  min-height: 40px;
+  padding: 6px 18px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--notice-pine);
-  color: var(--notice-button-ink);
+  background: #0b8076;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
 }
-#aidea-update-notice :is(button, input):focus-visible {
-  outline: 2px solid var(--notice-pine);
+#aidea-update-confirm:hover {
+  filter: brightness(0.93);
+}
+#aidea-update-notice button:focus-visible {
+  outline: 2px solid var(--notice-accent);
   outline-offset: 2px;
+}
+@media (max-width: 524px) {
+  #aidea-update-notice .notice-content {
+    padding: 18px 14px 6px;
+  }
+  #aidea-update-notice .notice-changes {
+    padding: 12px 11px;
+  }
+  #aidea-update-title {
+    font-size: 18px;
+  }
 }
 @media (prefers-color-scheme: dark) {
   #aidea-update-notice {
-    --notice-paper: #25282b;
-    --notice-ink: #f0f1ef;
-    --notice-subtle: #bdc6c1;
-    --notice-tray: #2c302f;
-    --notice-line: #48504b;
-    --notice-berry: #efb3bb;
-    --notice-pine: #95d0bc;
-    --notice-button-ink: #122e26;
-    --notice-inactive: #64736c;
+    --notice-paper: #252628;
+    --notice-ink: #f0f1f3;
+    --notice-title: #f4f6fa;
+    --notice-subtle: #d4d6d9;
+    --notice-bar: #323336;
+    --notice-line: #ffffff30;
+    --notice-accent: #61d6be;
+    --notice-heading: #6bdac6;
+    --notice-panel: #2c303c;
+    --notice-border: #444b61;
+    --notice-alert: #ffbbb5;
+    --notice-alert-bg: #43292c;
+    --notice-alert-line: #f87171;
   }
 }
 @media (forced-colors: active) {
-  #aidea-update-notice #aidea-update-skin {
-    appearance: auto;
-  }
-  #aidea-update-skin::before {
-    display: none;
+  #aidea-update-notice .notice-mac #aidea-update-close {
+    color: ButtonText;
+    font-size: 20px;
   }
 }
