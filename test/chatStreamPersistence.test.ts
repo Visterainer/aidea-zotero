@@ -1,3 +1,25 @@
+import {
+  clearConversation,
+  removeChatConversations,
+} from "../src/utils/chatStore";
+import {
+  activePaperConversationByItem,
+  selectedTextCache,
+} from "../src/modules/contextPanel/state";
+import {
+  bindPanelConversation,
+  getConversationKey,
+} from "../src/modules/contextPanel/chatScroll";
+import { bindComposeDraft } from "../src/modules/contextPanel/setupHandlers/controllers/composeDraftController";
+import { selectedFileAttachmentCache } from "../src/modules/contextPanel/state";
+import { buildModelPromptWithFileContext } from "../src/modules/contextPanel/textUtils";
+import { computeSHA256Hex } from "../src/modules/contextPanel/attachmentStorage";
+import { getSelectedModelInfo } from "../src/modules/contextPanel/setupHandlers/controllers/modelSelectionController";
+import { getSelectedProfileForItem } from "../src/modules/contextPanel/prefHelpers";
+import {
+  selectedModelCache,
+  selectedModelProviderCache,
+} from "../src/modules/contextPanel/state";
 import { assert } from "chai";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
@@ -6,6 +28,8 @@ import {
   ensureConversationLoaded,
   reloadActiveConversationPath,
   retryLatestAssistantResponse,
+  answerNotSaved,
+  retryLocalAnswerSave,
   sendQuestion,
   switchConversationVariant,
 } from "../src/modules/contextPanel/chat";
@@ -141,9 +165,293 @@ describe("chat request lifetime and stream persistence", function () {
     chatHistory.delete(key);
   };
 
+  it("routes requests to an enabled custom endpoint", async function () {
+    const pref = (k: string) => "extensions.zotero.aidea." + k;
+    const model = "gpt-4o-mini";
+    const options = {
+      private: [{ id: model, apiBase: "https://private.invalid/v1" }],
+      public: [{ id: model, apiBase: "https://public.invalid/v1" }],
+    };
+    globals.Zotero.Prefs.set(pref("primaryConnectionMode"), "oauth");
+    globals.Zotero.Prefs.set(
+      pref("oauthModelListCache"),
+      JSON.stringify(options),
+    );
+    globals.Zotero.Prefs.set(
+      pref("oauthModelSelectionCache"),
+      JSON.stringify({ private: [], public: [model] }),
+    );
+    const routes: string[] = [];
+    globals.fetch = async (u: string) => {
+      routes.push(u);
+      return sse("ok");
+    };
+    selectedModelCache.delete(key);
+    selectedModelProviderCache.delete(key);
+    const info = getSelectedModelInfo(key);
+    const profile = getSelectedProfileForItem(key);
+    await sendQuestion(
+      body,
+      item,
+      "Test",
+      [],
+      getSelectedModelInfo(key).currentModel,
+      profile.apiBase,
+      profile.apiKey,
+    );
+    assert.equal(info.currentProvider, "public");
+    selectedModelCache.delete(key);
+    selectedModelProviderCache.delete(key);
+    assert.include(String(routes[0]), "public.invalid");
+  });
+  for (const mode of ["chat", "responses", "missing", "changed", "binary"])
+    it(`handles restored ${mode} attachment without sending only a name`, async function () {
+      const prevIO = globals.IOUtils;
+      globals.Zotero.DataDirectory = { dir: "/fake" };
+      const bytes = new TextEncoder().encode("DRAFT_CONTENT");
+      const binary = mode === "binary";
+      const file = {
+        id: "one",
+        name: "notes.txt",
+        category: binary ? ("file" as const) : ("text" as const),
+        mimeType: binary ? "application/octet-stream" : "text/plain",
+        textContent: binary ? undefined : "DRAFT_CONTENT",
+        contentHash: await computeSHA256Hex(bytes),
+        storedPath: "/tmp/notes.txt",
+        sizeBytes: bytes.length,
+      };
+      const inputBox = Object.assign(new EventTarget(), {
+        value: "",
+      }) as HTMLTextAreaElement;
+      const props = {
+        getItemId: () => key,
+        getKey: () => key,
+        inputBox,
+        refreshAfterClear() {},
+      };
+      selectedFileAttachmentCache.set(key, [file]);
+      const a = bindComposeDraft(props);
+      a.scheduleComposeStateSave();
+      a.dispose();
+      selectedFileAttachmentCache.delete(key);
+      const b = bindComposeDraft(props);
+      const revived = selectedFileAttachmentCache.get(key)!;
+      assert.lengthOf(revived, 1);
+      assert.isUndefined(revived[0].textContent);
+      let readCount = 0,
+        uploaded = 0,
+        request = "";
+      const responses = mode === "responses" || binary;
+      try {
+        globals.IOUtils = {
+          read: async () => {
+            readCount++;
+            if (mode === "missing") throw Error("missing");
+            return mode === "changed" ? new Uint8Array(bytes.length) : bytes;
+          },
+        };
+        globals.fetch = async (u: string, opt: RequestInit) => {
+          if (u.endsWith("/files")) {
+            uploaded++;
+            return new Response("unsupported", { status: 400 });
+          }
+          request += opt.body;
+          return responses
+            ? new Response(
+                'data: {"type":"response.output_text.delta","delta":"Answer"}\n\ndata: [DONE]\n\n',
+              )
+            : sse("Answer");
+        };
+        await sendQuestion(
+          body,
+          item,
+          buildModelPromptWithFileContext("Question", revived),
+          [],
+          config[0],
+          config[1] + (responses ? "/responses" : ""),
+          config[2],
+          undefined,
+          "Question",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          revived,
+        );
+        assert.isAbove(readCount, 0);
+        if (responses) assert.isAbove(uploaded, 0);
+        if (mode === "chat" || mode === "responses")
+          assert.include(request, "DRAFT_CONTENT");
+        else assert.equal(request, "");
+      } finally {
+        b.dispose();
+        selectedFileAttachmentCache.delete(key);
+        globals.IOUtils = prevIO;
+      }
+    });
+
+  it("retries a failed history read without registering an empty chat", async function () {
+    await send("old");
+    loadedConversationKeys.delete(key);
+    chatHistory.delete(key);
+    const q = globals.Zotero.DB.queryAsync,
+      v = globals.Zotero.DB.valueQueryAsync;
+    globals.Zotero.DB.queryAsync = globals.Zotero.DB.valueQueryAsync =
+      async () => {
+        throw new Error("temporary failure");
+      };
+    await ensureConversationLoaded(item);
+    assert.isFalse(loadedConversationKeys.has(key));
+    assert.isFalse(chatHistory.has(key));
+    globals.Zotero.DB.queryAsync = q;
+    globals.Zotero.DB.valueQueryAsync = v;
+    await ensureConversationLoaded(item);
+    assert.deepEqual(texts(), ["old", "Answer"]);
+  });
+
+  it("keeps historical screenshots and quotes out of new drafts", async function () {
+    const url = "data:image/png;base64,iVBORw0KGgo=";
+    await send("old");
+    await send("new");
+    db.prepare(
+      "UPDATE " +
+        M +
+        " SET selected_texts_json=?,screenshot_images=? WHERE role='user' AND text='old'",
+    ).run(JSON.stringify(["Earlier quote"]), JSON.stringify([url]));
+    loadedConversationKeys.delete(key);
+    chatHistory.delete(key);
+    selectedImageCache.delete(key);
+    selectedTextCache.delete(key);
+    await ensureConversationLoaded(item);
+    assert.deepEqual(visible()[0].screenshotImages, [url]);
+    assert.isFalse(selectedImageCache.has(key));
+    assert.isFalse(selectedTextCache.has(key));
+  });
+
+  it("freezes the conversation while reading citations, with independent reader window selections", async function () {
+    const paper = { id: 99, isAttachment: () => false } as Zotero.Item;
+    let resume!: (flag: boolean) => void;
+    const pause = new Promise<boolean>((resolve) => (resume = resolve));
+    activePaperConversationByItem.set(99, 1234);
+    try {
+      const task = sendQuestion(
+        body,
+        paper,
+        "A question",
+        undefined,
+        ...config,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        pause,
+      );
+      activePaperConversationByItem.set(99, 1235);
+      resume(true);
+      await task;
+      assert.deepEqual(
+        db
+          .prepare("SELECT conversation_key AS k FROM " + M)
+          .all()
+          .map((r) => r.k),
+        [1234, 1234],
+      );
+      const panel2 = panel();
+      bindPanelConversation(body, paper, 1234);
+      bindPanelConversation(panel2, paper, 1235);
+      assert.equal(getConversationKey(paper, body), 1234);
+      assert.equal(getConversationKey(paper, panel2), 1235);
+      await sendQuestion(body, paper, "A follow-up", undefined, ...config);
+      await sendQuestion(panel2, paper, "B", undefined, ...config);
+      assert.deepEqual(
+        chatHistory.get(1234)?.map((m) => m.text),
+        ["A question", "Answer", "A follow-up", "Answer"],
+      );
+      assert.deepEqual(
+        chatHistory.get(1235)?.map((m) => m.text),
+        ["B", "Answer"],
+      );
+    } finally {
+      activePaperConversationByItem.delete(99);
+      for (const i of [1234, 1235]) {
+        loadedConversationKeys.delete(i);
+        chatHistory.delete(i);
+        conversationContextPool.delete(i);
+      }
+    }
+  });
+
+  it("retains history, drafts and file references when a transaction fails, then clears all on retry", async function () {
+    await send("Keep me");
+    db.prepare(
+      "INSERT INTO zotero_ai_attachment_refs VALUES ('conversation',?,'file',0)",
+    ).run(key);
+    db.exec(
+      `CREATE TRIGGER fail_delete BEFORE DELETE ON zotero_ai_attachment_refs BEGIN SELECT RAISE(ABORT,'write failed'); END;`,
+    );
+    const inputBox = Object.assign(new EventTarget(), {
+      value: "",
+    }) as HTMLTextAreaElement;
+    const draft = bindComposeDraft({
+      getItemId: () => key,
+      getKey: () => key,
+      inputBox,
+      refreshAfterClear() {},
+    });
+    inputBox.value = "pending";
+    inputBox.dispatchEvent(new Event("input"));
+    draft.flush();
+    try {
+      assert.include(
+        await clearConversation(key).then(() => "success", String),
+        "write failed",
+      );
+      assert.equal((await loadConversationPath(key)).length, 2);
+      assert.deepEqual(texts(), ["Keep me", "Answer"]);
+      assert.equal(inputBox.value, "pending");
+      assert.exists(
+        db.prepare("SELECT * FROM zotero_ai_attachment_refs").get(),
+      );
+      db.exec("DROP TRIGGER fail_delete");
+      await clearConversation(key);
+      assert.isFalse(chatHistory.has(key));
+      assert.equal(inputBox.value, "");
+      assert.isEmpty(await loadConversationPath(key));
+      assert.isUndefined(
+        db.prepare("SELECT * FROM zotero_ai_attachment_refs").get(),
+      );
+    } finally {
+      draft.dispose();
+    }
+  });
+
+  it("blocks single or batch deletion while a model answer is being prepared", async function () {
+    const gate = pauseQuery((sql) => sql.includes("citations_enabled"));
+    const task = send("Pending");
+    await gate.reached;
+    try {
+      assert.include(
+        await removeChatConversations([
+          { kind: "global", conversationKey: key },
+        ]).then(() => "success", String),
+        "still being generated",
+      );
+    } finally {
+      gate.resume();
+      await task;
+    }
+    assert.deepEqual(texts(), ["Pending", "Answer"]);
+  });
+
   it("uses the configured default for new chats and stores each chat independently", async function () {
     db.exec(`ALTER TABLE zotero_ai_global_conversations ADD COLUMN library_id INTEGER;
-      ALTER TABLE zotero_ai_paper_conversations ADD COLUMN parent_item_id INTEGER;`);
+      ALTER TABLE zotero_ai_paper_conversations ADD COLUMN parent_item_id INTEGER;
+      ALTER TABLE zotero_ai_paper_conversations ADD COLUMN source_library_id INTEGER;
+      ALTER TABLE zotero_ai_paper_conversations ADD COLUMN source_item_key TEXT;`);
     for (const table of [
       "zotero_ai_global_conversations",
       "zotero_ai_paper_conversations",
@@ -289,6 +597,72 @@ describe("chat request lifetime and stream persistence", function () {
     assert.include(prompts[1], "Frozen answer.");
   });
 
+  it("uses only current sources when a composer edit removes screenshots, selections, files and mentions", async function () {
+    const source = {
+      kind: "note",
+      title: "OLD_MENTION",
+      id: 9,
+      text: "OLD_NOTE",
+      libraryID: 1,
+      sourceKey: "abc",
+    } as any;
+    const file = {
+      name: "old.txt",
+      id: "old",
+      textContent: "OLD_FILE",
+      sizeBytes: 8,
+      mimeType: "text/plain",
+      category: "text" as const,
+    };
+    await sendQuestion(
+      body,
+      item,
+      "Seed",
+      ["data:image/png;base64,QUJD"],
+      ...config,
+      undefined,
+      "Seed",
+      ["OLD_SELECTION"],
+      undefined,
+      undefined,
+      undefined,
+      [file],
+      [source],
+    );
+    const prev = visible()[0];
+    assert.equal(prev.attachments?.[0]?.textContent, "OLD_FILE");
+    assert.exists(prev.selectedTexts);
+    assert.exists(prev.screenshotImages);
+    assert.exists(prev.contextRefs?.mentions);
+    const requests: string[] = [];
+    globals.fetch = async (_u: string, o: RequestInit) => {
+      requests.push(String(o.body));
+      return sse("Edited answer");
+    };
+    const result = await editLatestUserMessageAndRetry(
+      body,
+      item,
+      "Revised",
+      ["CURRENT_SELECTION"],
+      undefined,
+      undefined,
+      [],
+      undefined,
+      [],
+      undefined,
+      ...config,
+    );
+    assert.equal(result, "ok");
+    const request = requests.join("");
+    assert.include(request, "CURRENT_SELECTION");
+    assert.notMatch(request, /OLD_|QUJD|old\.txt/);
+    const saved = (await loadConversationPath(key))[0];
+    assert.deepEqual(saved.selectedTexts, ["CURRENT_SELECTION"]);
+    assert.isEmpty(saved.attachments || []);
+    assert.isEmpty(saved.screenshotImages || []);
+    assert.isEmpty(saved.contextRefs?.mentions || []);
+  });
+
   for (const mode of ["send", "edit", "editLatest", "retry"]) {
     it(`blocks clear during the initial ${mode} history read before any new row has an ID`, async function () {
       await send("Seed");
@@ -368,6 +742,46 @@ describe("chat request lifetime and stream persistence", function () {
     for (const reason of [beforeID, duringStream, whileUnwinding])
       assert.include(reason, "still being generated");
     await clearAllChatHistory();
+  });
+
+  it("recalls only first-person preferences with a live source, never selected addresses or legacy rows", async function () {
+    const memories = await import("../src/utils/memoryStore");
+    const { clearConversation } = await import("../src/utils/chatStore");
+    await initMemoryStore();
+    const prefs = "I prefer short explanations of citations.";
+    const recall = () =>
+      memories.searchMemories({ libraryID: 1, query: prefs, minScore: 0 });
+    await memories.storeMemory({
+      libraryID: 1,
+      text: "I prefer legacy memories.",
+    });
+    await sendQuestion(
+      body,
+      { ...item, libraryID: 1 } as Zotero.Item,
+      "Summarize this excerpt",
+      [
+        "I prefer sending mail to x@example.org",
+        "I prefer annotated articles.",
+      ],
+      ...config,
+    );
+    assert.deepEqual(await recall(), []);
+    assert.lengthOf(await memories.listLibraryMemories(1), 1);
+    for (const conversationKey of [key, key + 1])
+      await memories.autoCaptureUserMemories({
+        libraryID: 1,
+        conversationKey,
+        texts: [prefs],
+      });
+    assert.lengthOf(await recall(), 1);
+    await clearConversation(key);
+    assert.lengthOf(await recall(), 1);
+    globals.Zotero.Prefs.set("extensions.zotero.aidea.memory.enabled", false);
+    assert.isEmpty(await recall());
+    globals.Zotero.Prefs.set("extensions.zotero.aidea.memory.enabled", true);
+    await clearConversation(key + 1);
+    assert.isEmpty(await recall());
+    assert.lengthOf(await memories.listLibraryMemories(1), 1);
   });
 
   it("blocks clear after the answer has settled until auto-captured memories finish writing", async function () {
@@ -507,6 +921,90 @@ describe("chat request lifetime and stream persistence", function () {
     db.exec(`CREATE TRIGGER deny BEFORE UPDATE OF text ON ${M}
     WHEN OLD.role='assistant' BEGIN SELECT RAISE(ABORT,'final update failed'); END;`);
 
+  for (const [mode, issue] of [
+    ["length", "limit"],
+    ["error", "interrupted"],
+    ["disconnected", "interrupted"],
+    ["eof", "unconfirmed"],
+    ["stop", undefined],
+    ["responses", "limit"],
+  ]) {
+    it(`persists partial output separately from ${mode} status with one request`, async function () {
+      let calls = 0;
+      globals.fetch = async () => {
+        calls++;
+        if (mode === "disconnected") {
+          let sent = false;
+          return new Response(
+            new ReadableStream(
+              {
+                pull(c) {
+                  if (sent) c.error(new Error("disconnected"));
+                  else {
+                    sent = true;
+                    c.enqueue(new TextEncoder().encode(chatChunk("Partial")));
+                  }
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+          );
+        }
+        if (mode === "responses")
+          return new Response(
+            'data: {"type":"response.output_text.delta","delta":"Partial"}\n\ndata: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n\n',
+          );
+        const tail =
+          mode === "error"
+            ? { error: { message: "stopped" } }
+            : { choices: [{ delta: {}, finish_reason: mode }] };
+        return new Response(
+          chatChunk("Partial") +
+            (mode === "eof"
+              ? ""
+              : "data: " + JSON.stringify(tail) + "\n\ndata: [DONE]\n\n"),
+        );
+      };
+      if (mode === "responses")
+        await sendQuestion(
+          body,
+          item,
+          "Hello",
+          undefined,
+          config[0],
+          config[1] + "/responses",
+          config[2],
+        );
+      else await send("Hello");
+      assert.deepEqual(texts(), ["Hello", "Partial"]);
+      const stored = (await loadConversationPath(key))[1];
+      assert.equal(stored.text, "Partial");
+      assert.equal(stored.contextRefs?.streamIssue, issue);
+      assert.equal(visible()[1].contextRefs?.streamIssue, issue);
+      assert.equal(calls, 1);
+    });
+  }
+
+  it("retries only local persistence after the disk recovers", async function () {
+    let calls = 0;
+    globals.fetch = async () => {
+      calls++;
+      return sse("Answer");
+    };
+    rejectFinalWrite();
+    await send("Hello");
+    const answer = visible()[1];
+    assert.isTrue(answerNotSaved(answer));
+    assert.isFalse(await retryLocalAnswerSave(key, answer));
+    db.exec("DROP TRIGGER deny");
+    assert.isTrue(await retryLocalAnswerSave(key, answer));
+    assert.isFalse(answerNotSaved(answer));
+    assert.equal(calls, 1);
+    assert.deepEqual(
+      (await loadConversationPath(key)).map((m) => m.text),
+      ["Hello", "Answer"],
+    );
+  });
   for (const mode of ["send", "retry", "edit"]) {
     it(`settles the visible ${mode} answer when its final UPDATE rejects after a second panel reloads the active branch`, async function () {
       if (mode !== "send") await send("Original");

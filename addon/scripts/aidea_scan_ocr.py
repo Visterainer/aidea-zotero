@@ -238,17 +238,54 @@ def _language_data(source_lang):
     return name, directory
 
 
+def _image_coverage(page):
+    """Exact union of clipped image rectangles, including tiles and masks."""
+    bounds = page.rect
+    if bounds.is_empty:
+        return 0
+    events = []
+    for index, info in enumerate(page.get_image_info()):
+        rect = (fitz.Rect(info["bbox"]) * page.rotation_matrix) & bounds
+        if rect.is_empty:
+            continue
+        if rect.get_area() >= 0.65 * bounds.get_area():
+            return 1
+        events.extend(((rect.x0, index, (rect.y0, rect.y1)), (rect.x1, index, None)))
+    previous = area = 0
+    active = {}
+    for x, index, interval in sorted(events):
+        if x > previous and active:
+            y = bounds.y0
+            height = 0
+            for start, end in sorted(active.values()):
+                height += max(0, end - max(y, start))
+                y = max(y, end)
+            area += (x - previous) * height
+        if interval:
+            active[index] = interval
+        else:
+            active.pop(index, None)
+        previous = x
+    return area / bounds.get_area()
+
+
 def _needs_recognition(page):
-    # A small digital page number is common over a scanned background.
+    # Ignore digital page numbers and short running headers, footers or
+    # watermarks over a scan. Keep a real searchable text layer intact.
+    letters = 0
+    lines = set()
     for word in page.get_text("words"):
-        token = word[4]
-        if any(char.isalpha() for char in token):
+        count = sum(c.isalpha() for c in word[4])
+        if not count:
+            continue
+        rect = fitz.Rect(word[:4]) * page.rotation_matrix
+        if rect.y1 < page.rect.height * 0.08 or rect.y0 > page.rect.height * 0.92:
+            continue
+        lines.add(tuple(word[5:7]))
+        letters += count
+        if letters >= 60 or (letters >= 24 and len(lines) >= 2):
             return False
-    area = page.rect.get_area()
-    return area > 0 and any(
-        ((fitz.Rect(info["bbox"]) * page.rotation_matrix) & page.rect).get_area() >= area * 0.65
-        for info in page.get_image_info()
-    )
+    return _image_coverage(page) >= 0.65
 
 
 def _preserve_ocr_word_spaces(document, page, language):
@@ -521,12 +558,14 @@ def prepare_input(source, stage_dir, source_lang, enabled, on_progress, log, *, 
                 raise ScanOCRError("This PDF has no usable text layer. Enable Automatic OCR and retry.")
             return None
 
+        log("Local OCR candidates: " + ", ".join(str(n + 1) for n in pages))
         on_progress(0, len(pages))
         language, tessdata = _language_data(source_lang)
         recognized = 0
         processed = 0
         with fitz.open() as output:
             candidates = set(pages)
+            transforms = {}
             for page in pdf:
                 number = page.number
                 if number in candidates:
@@ -543,7 +582,8 @@ def prepare_input(source, stage_dir, source_lang, enabled, on_progress, log, *, 
                                 rotation = fitz.Matrix(-90 * turns)
                                 rotated_bounds = raster_bounds * rotation
                                 offset = fitz.Matrix(1, 0, 0, 1, -rotated_bounds.x0, -rotated_bounds.y0)
-                                matrix = page.rotation_matrix * rotation * offset
+                                transforms[number] = rotation * offset
+                                matrix = page.rotation_matrix * transforms[number]
                                 for _, mark in marks:
                                     mark.place(destination, mark.project(matrix, destination.rect), destination.rect)
                                 output.insert_pdf(text_pdf)
@@ -567,9 +607,8 @@ def prepare_input(source, stage_dir, source_lang, enabled, on_progress, log, *, 
                 return None
 
             output.set_metadata(pdf.metadata)
-            outline = pdf.get_toc()
-            if outline:
-                output.set_toc(outline)
+            from aidea_pdf_pipeline import restore_navigation
+            restore_navigation(pdf, output, transforms=transforms)
             destination = Path(stage_dir) / "ocr-input" / source.name
             destination.parent.mkdir(parents=True, exist_ok=True)
             output.save(destination, deflate=True)

@@ -2,6 +2,7 @@ import { assert } from "chai";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as p from "node:path";
+import { pdfFixture } from "./pdfFixture";
 import { createHash } from "node:crypto";
 import {
   inspectTranslationOutputs as inspect,
@@ -19,7 +20,7 @@ describe("translation output plan and publication", function () {
   let originals: any, dir: string, store: string, folder: string, stage: string;
   let items: any[], source: any, z: any, io: any, sequence: number;
   const noOp = () => {};
-  const data = (text: string) => `%PDF-1.7\n${text}\n%%EOF`;
+  const data = pdfFixture;
   const write = (path: string, text: string) => {
     fs.mkdirSync(p.dirname(path), { recursive: true });
     fs.writeFileSync(path, data(text));
@@ -235,8 +236,11 @@ describe("translation output plan and publication", function () {
             creationTime: s.birthtimeMs,
           };
         }),
-      read: async (path: string) =>
-        wrap(() => fs.readFileSync(path).subarray(0, 1024)),
+      read: async (path: string, { offset = 0, maxBytes = 1024 } = {}) =>
+        wrap(() => fs.readFileSync(path).subarray(offset, offset + maxBytes)),
+      exists: async (path: string) => fs.existsSync(path),
+      write: async (path: string, b: Uint8Array) =>
+        fs.writeFileSync(path, b, { flag: "wx" }),
       createUniqueDirectory: async (parent: string, prefix: string) =>
         fs.mkdtempSync(p.join(parent, prefix)),
       copy: async (a: string, b: string) =>
@@ -328,9 +332,7 @@ describe("translation output plan and publication", function () {
       write(path, "WINNER");
       await reserve(x, y, o);
     };
-    assert.deepEqual((await publish(a, [generated()], [], noOp)).savedFiles, [
-      path,
-    ]);
+    await rejects(publish(a, [generated()], [], noOp), /conflict/);
     assert.equal(text(path), data("WINNER"));
   });
 
@@ -530,15 +532,75 @@ describe("translation output plan and publication", function () {
     assert.equal(text(monoPath), data("PRIOR"));
     assert.isEmpty(done);
     generated("dual");
-    // No receipt: mono was replaced just before the previous process died.
+    // An unrelated edit cannot stand in for a lost publication receipt.
+    write(monoPath, "SYNCED EDIT");
+    await rejects(publish(replace, [dual], [], noOp), /conflict/);
+    assert.isEmpty(done);
     write(monoPath, "DELIVERED MONO");
-    const out = await publish(replace, [dual], [], (id) => done.push(id));
+    const out = await publish(
+      replace,
+      [generated("mono", "DELIVERED MONO"), dual],
+      [],
+      (id) => done.push(id),
+    );
     assert.lengthOf(out.savedFiles, 2);
     assert.lengthOf(done, 2);
     assert.equal(text(monoPath), data("DELIVERED MONO"));
     // A stale receipt alone never satisfies a missing file.
     fs.unlinkSync(monoPath);
     await rejects(publish(replace, [dual], done, noOp), /Missing staged mono/);
+  });
+
+  it("rejects a nine-byte fake and same-size edits to a signed staged PDF before any overwrite", async function () {
+    const initial = await plan(false, folder, false, ["mono"]);
+    const path = initial.cells[0].path!;
+    write(path, "ORIGINAL");
+    const approved = await plan(false, folder, true, ["mono"]);
+    const file = generated();
+    approved.receipts = {
+      [p.basename(file)]: {
+        size: fs.statSync(file).size,
+        sha256: await io.computeHexDigest(file),
+        pages: 1,
+      },
+    };
+    fs.writeFileSync(file, "%PDF-1.7\n");
+    await rejects(publish(approved, [file], [], noOp), /Not a readable PDF/);
+    generated("mono", "BAD");
+    await rejects(
+      publish(approved, [file], [], noOp),
+      /changed after generation/,
+    );
+    assert.equal(text(path), data("ORIGINAL"));
+    generated();
+    write(path, "EXTERNAL");
+    await rejects(publish(approved, [file], [], noOp), /conflict/);
+    assert.equal(text(path), data("EXTERNAL"));
+  });
+
+  it("delivers verified glossary CSV with the PDFs and never overwrites a different file", async function () {
+    const a = await plan(false, folder, false, ["mono"]);
+    const file = generated();
+    const csv = file.replace(".mono.pdf", ".glossary.csv");
+    fs.writeFileSync(csv, "src,tgt\nhello,world\n");
+    a.receipts = Object.fromEntries(
+      await Promise.all(
+        [file, csv].map(async (f) => [
+          p.basename(f),
+          {
+            size: fs.statSync(f).size,
+            sha256: await io.computeHexDigest(f),
+            pages: 1,
+          },
+        ]),
+      ),
+    );
+    const out = await publish(a, [file, csv], [], noOp);
+    assert.lengthOf(out.savedFiles, 2);
+    assert.equal(text(out.savedFiles[1]), text(csv));
+    fs.writeFileSync(out.savedFiles[1], "user edit");
+    await rejects(publish(a, [file, csv], [], noOp), /Glossary conflict/);
+    assert.equal(text(out.savedFiles[1]), "user edit");
   });
 
   it("rejects a changed or relinked source after input staging", async function () {

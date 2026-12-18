@@ -97,13 +97,27 @@ def run_token_policy_tests(assert_eq):
                     post(proxy, dict(alias, model="bounce-alias"))
                     raise AssertionError("expected proxy error")
                 except urllib.error.HTTPError as error:
-                    assert_eq("max_tokens" in error.read().decode(), True, "failed recovery surfaces upstream error")
+                    diagnostic = error.read().decode()
+                    assert_eq(error.code, 422, "failed recovery surfaces upstream status")
+                    assert_eq("HTTP 422" in diagnostic, True, "diagnostic identifies the rejection")
+                    assert_eq("Unsupported parameter" in diagnostic, False, "provider body stays out of the engine log")
                 assert_eq(len(requests) - start, 2, "only one token correction per request")
                 behavior["mode"] = "accept"
-                post(proxy, dict(alias, model="bounce-alias"))
+                # The HTTP job is now blocked. Exercise the same provider and
+                # token-policy identity directly to check failed cache writes.
+                proxy._dispatch(dict(alias, model="bounce-alias"))
                 assert_eq(requests[-1][1].get("max_tokens"), 2345, "failed correction was not cached")
+                try:
+                    post(proxy, alias)
+                    raise AssertionError("a failed translation cannot continue")
+                except urllib.error.HTTPError as error:
+                    assert_eq("HTTP 422" in error.read().decode(), True, "failed job retains original reason")
+                assert_eq(len(requests) - start, 3, "blocked job sends no more upstream requests")
 
                 for mode in ("generic", "unauthorized"):
+                    proxy.stop()
+                    proxy = bridge.OAuthCompatProxyServer(cfg)
+                    proxy.start()
                     behavior["mode"] = mode
                     start = len(requests)
                     try:
@@ -113,6 +127,9 @@ def run_token_policy_tests(assert_eq):
                         pass
                     assert_eq(len(requests) - start, 1, f"{mode} error does not trigger token retry")
 
+                proxy.stop()
+                proxy = bridge.OAuthCompatProxyServer(cfg)
+                proxy.start()
                 behavior["mode"] = "accept"
                 post(proxy, {k: v for k, v in payload.items() if k != "max_tokens"})
                 assert_eq(any(k in requests[-1][1] for k in bridge._TOKEN_FIELDS), False, "PDF omitted budget stays omitted")
@@ -120,6 +137,10 @@ def run_token_policy_tests(assert_eq):
                 assert_eq(requests[-1][1].get("max_completion_tokens"), 2345, "PDF accepts new field on input")
                 post(proxy, dict(payload, max_completion_tokens=2345))
                 assert_eq("max_tokens" in requests[-1][1], False, "equal duplicate budgets normalize to one field")
+                text = bridge._translate_overlay_text(proxy, "gpt-6.1-sol", "English", "Chinese", "Example title", {}, candidate_kind="title")
+                assert_eq(text, "Translated", "PDF title overlay uses real adapter")
+                assert_eq("max_completion_tokens" in requests[-1][1], True, "overlay budget uses same policy")
+
                 start = len(requests)
                 try:
                     post(proxy, dict(payload, max_completion_tokens=100))
@@ -128,10 +149,6 @@ def run_token_policy_tests(assert_eq):
                     assert_eq(error.code, 400, "conflicting input budgets return 400")
                     assert_eq("Conflicting" in error.read().decode(), True, "conflict is explicit")
                 assert_eq(len(requests), start, "conflicting input never reaches upstream")
-
-                text = bridge._translate_overlay_text(proxy, "gpt-6.1-sol", "English", "Chinese", "Example title", {}, candidate_kind="title")
-                assert_eq(text, "Translated", "PDF title overlay uses real adapter")
-                assert_eq("max_completion_tokens" in requests[-1][1], True, "overlay budget uses same policy")
 
                 # A different translation configuration must not inherit learned aliases.
                 behavior["mode"] = "modern"

@@ -164,6 +164,41 @@ describe("clear all history: compose data", function () {
     assert.equal(pref.get(DRAFT + readerKey), "new prompt");
   });
 
+  it("flushes and switches draft text and files independently for one reader", function () {
+    let key = 1234;
+    const input = new Input();
+    const b = drafts.bindComposeDraft({
+      getKey: () => key,
+      getItemId: () => key,
+      inputBox: input as HTMLTextAreaElement,
+      refreshAfterClear() {},
+    });
+    try {
+      input.value = "first";
+      input.dispatchEvent(new Event("input"));
+      state.selectedFileAttachmentCache.set(key, [file]);
+      b.scheduleComposeStateSave();
+      b.flush();
+      key = 1235;
+      b.restore();
+      assert.equal(input.value, "");
+      assert.isFalse(state.selectedFileAttachmentCache.has(key));
+      input.value = "second";
+      input.dispatchEvent(new Event("input"));
+      b.flush();
+      key = 1234;
+      state.selectedFileAttachmentCache.delete(key);
+      b.restore();
+      assert.equal(input.value, "first");
+      assert.deepEqual(state.selectedFileAttachmentCache.get(key), [file]);
+      key = 1235;
+      b.restore();
+      assert.equal(input.value, "second");
+    } finally {
+      b.dispose();
+    }
+  });
+
   it("saves pending edits on ordinary panel disposal, but clears them even with no open panel", async function () {
     const key = 2000000001;
     const { input, binding } = bind(key, key);
@@ -205,6 +240,87 @@ describe("clear all history: compose data", function () {
     assert.deepEqual(saved.files, [file]);
   });
 
+  for (const result of ["success", "failure", "removal", "restore"])
+    it(`keeps the newer same-name upload after ${result}`, async function () {
+      const { createFileIntakeController } =
+        await import("../src/modules/contextPanel/setupHandlers/controllers/fileIntakeController");
+      const files = new Map();
+      let start!: () => void, end!: () => void;
+      const ready = new Promise<void>((r) => (start = r)),
+        wait = new Promise<void>((r) => (end = r));
+      const { processIncomingFiles } = createFileIntakeController({
+        body: {} as Element,
+        getItem: () => ({ id: 41 }) as Zotero.Item,
+        getCurrentModel: () => "any",
+        getHistoryGeneration: drafts.getComposeHistoryGeneration,
+        isScreenshotUnsupportedModel: () => false,
+        optimizeImageDataUrl: async (_, url) => url,
+        persistAttachmentBlob: async (_, bytes) => {
+          const tag = new TextDecoder().decode(bytes);
+          if (tag === "first") {
+            start();
+            await wait;
+            if (result === "failure") throw new Error("disk full");
+          }
+          if (tag === "broken") throw new Error("no space");
+          return { storedPath: tag, contentHash: "f".repeat(64) };
+        },
+        selectedImageCache: new Map(),
+        selectedFileAttachmentCache: files,
+        updateImagePreview() {},
+        updateFilePreview() {},
+        scheduleAttachmentGc() {},
+      });
+      const add = (text: string) =>
+        processIncomingFiles([new File([text], "same.txt")]);
+      if (result === "restore") await add("saved");
+      const first = add("first");
+      await ready;
+      if (result === "removal") files.delete(41);
+      else await add(result === "restore" ? "broken" : "second");
+      end();
+      await first;
+      const values = (files.get(41) || []).map(
+        (f: { textContent: string }) => f.textContent,
+      );
+      assert.deepEqual(
+        values,
+        result === "removal" ? [] : [result === "restore" ? "saved" : "second"],
+      );
+    });
+
+  it("checks the file and batch budgets before IO and image dimensions before decoding", async function () {
+    const { readAttachmentAsFile, validateImageSize } =
+      await import("../src/modules/contextPanel/setupHandlers/controllers/fileIntakeController");
+    const g = globalThis as any,
+      old = g.IOUtils;
+    let size = 51 * 1024 * 1024,
+      reads = 0;
+    const item = { getFilePathAsync: async () => "/large.pdf" } as Zotero.Item;
+    try {
+      g.IOUtils = {
+        stat: async () => ({ size }),
+        read: async () => {
+          reads++;
+          return new Uint8Array();
+        },
+      };
+      assert.isNull(await readAttachmentAsFile(item));
+      size = 900;
+      assert.isNull(await readAttachmentAsFile(item, 480));
+      assert.equal(reads, 0);
+      const bytes = new Uint8Array(24),
+        v = new DataView(bytes.buffer);
+      v.setUint32(0, 0x89504e47);
+      v.setUint32(16, 6000);
+      v.setUint32(20, 12000);
+      assert.isFalse(validateImageSize(bytes));
+      v.setUint32(20, 4000);
+      assert.isTrue(validateImageSize(bytes));
+    } finally {
+      g.IOUtils = old;
+    }
+  });
   for (const fails of [false, true]) {
     it(`does not resurrect a previous batch when blob persistence ${fails ? "rejects" : "resolves"} after clear`, async function () {
       const item = { id: 42 } as Zotero.Item;

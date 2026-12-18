@@ -1,8 +1,3 @@
-import {
-  DEFAULT_MAX_TOKENS,
-  DEFAULT_TEMPERATURE,
-  MAX_ALLOWED_TOKENS,
-} from "../../utils/llmDefaults";
 import { getZoteroItem } from "../../utils/zoteroItems";
 import {
   normalizeTemperature,
@@ -19,9 +14,16 @@ import type { ApiProfile, CustomShortcut } from "./types";
 import {
   selectedModelCache,
   selectedModelProviderCache,
+  selectedModelRouteCache,
   panelFontScalePercent,
 } from "./state";
-import { providerToMarker, type OAuthProviderId } from "../../utils/oauthCli";
+import {
+  availableModels,
+  boundChoice,
+  choiceProfile,
+  pickBestDefaultModel,
+  modelRouteStamp,
+} from "./modelChoices";
 
 export type PrimaryConnectionMode = "oauth" | "custom";
 
@@ -393,158 +395,79 @@ export function getApiProfiles(): Record<ModelProfileKey, ApiProfile> {
   return profiles;
 }
 
-export function getSelectedProfileForItem(itemId: number): {
-  key: ModelProfileKey;
-  apiBase: string;
-  apiKey: string;
-  model: string;
-} {
-  const profiles = getApiProfiles();
-
-  // Check the cache first — it may contain either a profile key or a model name
-  const cachedValue = selectedModelCache.get(itemId);
-  const cachedProvider = selectedModelProviderCache.get(itemId);
-
-  // If the cache has a model name (not a profile key), resolve the correct
-  // credentials by checking the model cache for the provider-specific entry.
-  if (cachedValue && !MODEL_PROFILE_KEYS.has(cachedValue as ModelProfileKey)) {
-    const resolved = resolveModelCredentials(cachedValue, cachedProvider);
-    if (resolved) {
-      return {
-        key: "primary" as ModelProfileKey,
-        apiBase: resolved.apiBase,
-        apiKey: resolved.apiKey,
-        model: cachedValue,
-      };
-    }
-    // Fallback: use primary profile's credentials
-    return {
-      key: "primary" as ModelProfileKey,
-      apiBase: profiles.primary.apiBase,
-      apiKey: profiles.primary.apiKey,
-      model: cachedValue,
-    };
-  }
-
-  // Check persisted model name preference
-  const persistedModelName = getStringPref("lastUsedModelName").trim();
-  if (!cachedValue && persistedModelName) {
-    const persistedProvider = getStringPref("lastUsedModelProvider").trim();
-    const resolved = resolveModelCredentials(
-      persistedModelName,
-      persistedProvider || undefined,
-    );
-    if (resolved) {
-      return {
-        key: "primary" as ModelProfileKey,
-        apiBase: resolved.apiBase,
-        apiKey: resolved.apiKey,
-        model: persistedModelName,
-      };
-    }
-    return {
-      key: "primary" as ModelProfileKey,
-      apiBase: profiles.primary.apiBase,
-      apiKey: profiles.primary.apiKey,
-      model: persistedModelName,
-    };
-  }
-
-  // Normal profile key lookup
-  const preferredKey: ModelProfileKey =
-    (cachedValue as ModelProfileKey) ||
-    getLastUsedModelProfileKey() ||
-    "primary";
-  const selectedKey =
-    preferredKey !== "primary" && profiles[preferredKey].model
-      ? preferredKey
-      : "primary";
-  return { key: selectedKey, ...profiles[selectedKey] };
+export function getModelChoices() {
+  return availableModels(
+    getApiProfiles(),
+    getPrimaryConnectionMode(),
+    getStringPref("oauthModelListCache"),
+    getStringPref("oauthModelSelectionCache"),
+  );
 }
 
-/**
- * Resolve apiBase/apiKey for a model by looking it up in the oauthModelListCache.
- * If provider is specified, look in that provider's cache first.
- *
- * For custom-endpoint models (those with an `apiBase` stored in the cache),
- * returns the stored credentials directly.
- *
- * For OAuth models (no `apiBase` but belonging to a known OAuth provider),
- * returns the provider marker (e.g. `oauth://openai-codex`) so the chat
- * system can resolve the correct OAuth token.
- */
-const KNOWN_OAUTH_PROVIDERS: ReadonlySet<string> = new Set([
-  "openai-codex",
-  "github-copilot",
-]);
-
-function resolveModelCredentials(
-  modelName: string,
-  provider?: string,
-): { apiBase: string; apiKey: string } | null {
-  const cacheRaw = getStringPref("oauthModelListCache").trim();
-  if (!cacheRaw) return null;
-  let modelCache: Record<
-    string,
-    Array<{ id: string; apiBase?: string; apiKey?: string }>
-  >;
-  try {
-    modelCache = JSON.parse(cacheRaw);
-    if (!modelCache || typeof modelCache !== "object") return null;
-  } catch {
-    return null;
+export function currentChatChoice(itemId: number | null) {
+  const { choices, profiles } = getModelChoices();
+  const cached = itemId === null ? "" : selectedModelCache.get(itemId);
+  const model = cached || getStringPref("lastUsedModelName").trim();
+  const provider =
+    cached && itemId !== null
+      ? selectedModelProviderCache.get(itemId)
+      : getStringPref("lastUsedModelProvider").trim();
+  const name = model || pickBestDefaultModel(choices);
+  const route =
+    cached && itemId !== null
+      ? selectedModelRouteCache.get(itemId)
+      : getStringPref("lastUsedModelRoute");
+  let entry = model
+    ? boundChoice(choices, model, provider, route)
+    : provider
+      ? undefined
+      : choices.find((c) => c.model === name);
+  // Before provider lists, an in-session custom model was an override of
+  // the one custom endpoint. Never use this migration for a provider binding.
+  if (
+    !entry &&
+    cached &&
+    !provider &&
+    !route &&
+    !getStringPref("oauthModelListCache").trim() &&
+    choices.length === 1 &&
+    choices[0].providerId === "custom-primary"
+  ) {
+    entry = { ...choices[0], model: cached };
+    choices.push(entry);
   }
-
-  const normalized = modelName.trim().toLowerCase();
-
-  /**
-   * Try to match a model in a single provider's list.
-   * Returns credentials for custom endpoints, OAuth marker for OAuth providers,
-   * or null if no match.
-   */
-  const tryMatch = (
-    providerKey: string,
-    models: Array<{ id: string; apiBase?: string; apiKey?: string }>,
-  ): { apiBase: string; apiKey: string } | null => {
-    const match = models.find(
-      (m) =>
-        String(m.id || "")
-          .trim()
-          .toLowerCase() === normalized,
-    );
-    if (!match) return null;
-    // Custom endpoint: has explicit apiBase
-    if (match.apiBase) {
-      return { apiBase: match.apiBase, apiKey: match.apiKey || "" };
-    }
-    // Known OAuth provider: return the marker so the chat system resolves
-    // the correct OAuth credential for this provider.
-    if (KNOWN_OAUTH_PROVIDERS.has(providerKey)) {
-      return {
-        apiBase: providerToMarker(providerKey as OAuthProviderId),
-        apiKey: "",
-      };
-    }
-    return null;
-  };
-
-  // If provider is specified, look there first
-  if (provider) {
-    const providerModels = modelCache[provider];
-    if (providerModels) {
-      const result = tryMatch(provider, providerModels);
-      if (result) return result;
-    }
+  if (entry && itemId !== null) {
+    selectedModelCache.set(itemId, entry.model);
+    selectedModelRouteCache.set(itemId, modelRouteStamp(entry));
+    if (entry.providerId)
+      selectedModelProviderCache.set(itemId, entry.providerId);
+    else selectedModelProviderCache.delete(itemId);
   }
+  return { entry, choices, profiles, bound: Boolean(model || provider) };
+}
 
-  // Search all providers for the model
-  for (const [providerKey, models] of Object.entries(modelCache)) {
-    if (!Array.isArray(models)) continue;
-    const result = tryMatch(providerKey, models);
-    if (result) return result;
-  }
-
-  return null;
+export function getSelectedProfileForItem(
+  itemId: number,
+): ApiProfile & { key: ModelProfileKey; unavailable?: boolean } {
+  const { entry, choices, profiles, bound } = currentChatChoice(itemId);
+  const profile = choiceProfile(entry);
+  if (profile) return profile;
+  if (entry?.providerId === "custom-primary" && !entry.apiBase)
+    return { key: "primary", ...profiles.primary };
+  if (
+    bound ||
+    choices.length ||
+    getStringPref("oauthModelListCache").trim().length > 2
+  )
+    return {
+      key: "primary",
+      model: "",
+      apiBase: "",
+      apiKey: "",
+      unavailable: true,
+    };
+  const key = getLastUsedModelProfileKey() || "primary";
+  return { key, ...profiles[key] };
 }
 
 export function getAdvancedModelParamsForProfile(profileKey: ModelProfileKey): {

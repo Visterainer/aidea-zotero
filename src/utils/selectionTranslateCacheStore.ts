@@ -136,8 +136,13 @@ export async function loadSelectionTranslateColdStartCache(params: {
   return first ? rowToCache(first) : null;
 }
 
+let cacheGeneration = 0;
+export function selectionCacheGeneration() {
+  return cacheGeneration;
+}
 export async function saveSelectionTranslateColdStartCache(
   cache: SelectionTranslateColdStartCache,
+  generation = cacheGeneration,
 ): Promise<void> {
   const itemId = normalizePositiveInt(cache.itemId);
   const targetLang = normalizeText(cache.targetLang, 32);
@@ -165,6 +170,7 @@ export async function saveSelectionTranslateColdStartCache(
         SELECTION_TRANSLATE_CACHE_SCHEMA_VERSION,
       ],
     )) as Array<{ id?: unknown }> | undefined;
+    if (generation !== cacheGeneration) return;
     const existingId = normalizePositiveInt(existing?.[0]?.id);
     if (existingId) {
       await Zotero.DB.queryAsync(
@@ -216,6 +222,7 @@ export async function saveSelectionTranslateColdStartCache(
 }
 
 export async function clearSelectionTranslateColdStartCache(): Promise<number> {
+  cacheGeneration++;
   const rows = (await Zotero.DB.queryAsync(
     `SELECT COUNT(*) AS count FROM ${SELECTION_TRANSLATE_CACHE_TABLE}`,
   )) as Array<{ count?: unknown }> | undefined;

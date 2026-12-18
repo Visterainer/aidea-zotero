@@ -1,3 +1,4 @@
+import { childProxyEnvironment } from "../../utils/childProxy";
 /* ---------------------------------------------------------------------------
  * pdfTranslator/envManager.ts  –  Python environment detection & installation
  *
@@ -636,6 +637,7 @@ export async function runCmd(
   args: string[],
   env?: Record<string, string>,
 ): Promise<string> {
+  env = { ...(await childProxyEnvironment()), ...env };
   if (IS_WIN) return runWindowsCommand(exe, args, env);
   const tempDir = getTempDirOrThrow();
   const commandId = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -681,7 +683,7 @@ export function buildEnvLines(env: Record<string, string> | undefined): string {
   for (const [name, value] of Object.entries(env || {})) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
     // The POSIX wrapper accepts only the plain tokens used by uv.
-    if (!/^[A-Za-z0-9_.:/@+=,-]*$/.test(value)) continue;
+    if (!/^[A-Za-z0-9_.:/@+=,*[\]-]*$/.test(value)) continue;
     out += `export ${name}='${value}'\n`;
   }
   return out;

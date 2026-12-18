@@ -70,6 +70,8 @@ export interface Message {
     unavailableAttachments?: string[];
     webSources?: WebSourceRef[];
     linkCards?: LinkCardMetadata[];
+    streamIssue?: import("../../utils/streamCompletion").StreamIssue;
+    attachmentFallback?: boolean;
   };
   streaming?: boolean;
 }

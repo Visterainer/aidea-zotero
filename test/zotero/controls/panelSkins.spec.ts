@@ -1,6 +1,7 @@
 import { assert } from "chai";
 import { buildUI } from "../../../src/modules/contextPanel/buildUI";
 import { disposePanelHostRuntime } from "../../../src/modules/contextPanel/heightSync";
+import { positionFloatingMenu } from "../../../src/modules/contextPanel/setupHandlers/controllers/menuController";
 import {
   applyComposerThemeToRoot,
   applyPluginThemeStateToDocument,
@@ -145,6 +146,68 @@ describe("seasonal panel skins", function () {
       choose(original);
       draft.value = originalText;
       root.querySelector<HTMLElement>(`#llm-tab-btn-${tab}`)?.click();
+    }
+  });
+
+  it("keeps toolbar menu options above the Christmas composer", async function () {
+    const win = Zotero.getMainWindow();
+    const doc = win.document;
+    const stage = createElement(doc, "dialog");
+    stage.style.cssText =
+      "position:fixed;inset:auto auto 0 0;width:min(640px,95vw);height:min(600px,90vh);margin:0;padding:0;border:0";
+    const host = createElement(doc, "div");
+    host.style.height = "100%";
+    stage.append(host);
+    doc.documentElement.append(stage);
+    stage.showModal();
+    try {
+      buildUI(host);
+      const root = host.querySelector<HTMLElement>("#llm-main")!;
+      root.querySelector<HTMLElement>("#llm-tab-btn-discussion")!.click();
+      applyComposerThemeToRoot(root, "skin:christmas-ribbon");
+      const actions = root.querySelector<HTMLElement>(".llm-actions")!;
+      for (
+        let i = 0;
+        i < 75 && win.getComputedStyle(actions).position !== "relative";
+        i++
+      )
+        await Zotero.Promise.delay(20);
+      assert.equal(win.getComputedStyle(actions).position, "relative");
+      const input = root.querySelector("#llm-input")!.getBoundingClientRect();
+      for (const id of ["model", "reasoning", "web-access"]) {
+        const toggle = root.querySelector<HTMLButtonElement>(
+          `#llm-${id}-toggle`,
+        )!;
+        const menu = root.querySelector<HTMLDivElement>(`#llm-${id}-menu`)!;
+        const option = createElement(doc, "button", "llm-response-menu-item", {
+          textContent: id,
+        });
+        menu.append(option);
+        positionFloatingMenu(root, menu, toggle);
+        const rect = option.getBoundingClientRect();
+        const x =
+          (Math.max(input.left, rect.left) +
+            Math.min(input.right, rect.right)) /
+          2;
+        const y = (rect.top + rect.bottom) / 2;
+        assert.isTrue(
+          x > input.left &&
+            x < input.right &&
+            y > input.top &&
+            y < input.bottom,
+          `${id} overlaps the text area`,
+        );
+        assert.strictEqual(
+          doc.elementFromPoint(x, y),
+          option,
+          `${id} option receives pointer events`,
+        );
+        menu.style.display = "none";
+      }
+    } finally {
+      disposePanelHostRuntime(host);
+      stage.close();
+      stage.remove();
     }
   });
 

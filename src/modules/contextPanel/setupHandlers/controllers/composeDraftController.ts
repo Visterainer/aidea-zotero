@@ -1,3 +1,4 @@
+import { committedFile } from "./fileIntakeController";
 import { config } from "../../constants";
 import {
   getSelectedTextContextEntries,
@@ -23,21 +24,55 @@ import type {
 } from "../../types";
 import { normalizePaperContextEntries } from "./composeContextController";
 
-// The original (non-global) Zotero.Prefs calls prepended extensions.zotero.
-// Keep reading/writing the same keys, but use absolute names for enumeration.
-const DRAFT = "extensions.zotero.extensions.AIdea.draftInput.";
-const COMPOSE = "extensions.zotero.extensions.AIdea.composeState.";
+import { DRAFT, COMPOSE } from "../../composePrefs";
 const COMPOSE_SNAPSHOT_MAX_CHARS = 512 * 1024;
-const panelResets = new Set<() => void>();
+const panelResets = new Set<(target?: number) => void>();
+const clearedKeys = new Map<number, number>();
+let nextGeneration = 0;
+export function clearConversationDraft(key: number) {
+  clearedKeys.set(key, ++nextGeneration);
+  for (const cache of [
+    draftInputCache,
+    selectedFileAttachmentCache,
+    selectedImageCache,
+    selectedPaperContextCache,
+    selectedTextCache,
+    selectedFilePreviewExpandedCache,
+    selectedImagePreviewActiveIndexCache,
+    selectedImagePreviewExpandedCache,
+    selectedPaperPreviewExpandedCache,
+    selectedTextPreviewExpandedCache,
+  ])
+    cache.delete(key);
+  for (const prefix of [
+    DRAFT,
+    COMPOSE,
+    `${config.prefsPrefix}.fileAttachments_`,
+  ]) {
+    try {
+      Zotero.Prefs.clear(prefix + key, true);
+    } catch {
+      /* Already absent. */
+    }
+  }
+  for (const reset of panelResets) {
+    try {
+      reset(key);
+    } catch (err) {
+      ztoolkit.log("AIdea: failed to refresh compose state", err);
+    }
+  }
+}
 let historyGeneration = 0;
 
-export function getComposeHistoryGeneration(): number {
-  return historyGeneration;
+export function getComposeHistoryGeneration(key?: number | null): number {
+  return key ? (clearedKeys.get(key) ?? historyGeneration) : historyGeneration;
 }
 
 /** Run only after the DB clear commits; conversation keys can now be reused. */
 export function clearAllComposeDrafts(): void {
-  historyGeneration++;
+  historyGeneration = ++nextGeneration;
+  clearedKeys.clear();
   for (const cache of [
     draftInputCache,
     selectedFileAttachmentCache,
@@ -135,25 +170,28 @@ export function bindComposeDraft(options: {
     composeSave.schedule(() => {
       if (key !== getKey() || itemId !== getItemId()) return;
       try {
-        const files = (selectedFileAttachmentCache.get(itemId) || []).map(
-          ({
-            id,
-            name,
-            mimeType,
-            storedPath,
-            sizeBytes,
-            category,
-            contentHash,
-          }) => ({
-            id,
-            name,
-            mimeType,
-            storedPath,
-            sizeBytes,
-            category,
-            contentHash,
-          }),
-        );
+        const files = (selectedFileAttachmentCache.get(itemId) || [])
+          .map(committedFile)
+          .filter((a): a is ChatAttachment => Boolean(a))
+          .map(
+            ({
+              id,
+              name,
+              mimeType,
+              storedPath,
+              sizeBytes,
+              category,
+              contentHash,
+            }) => ({
+              id,
+              name,
+              mimeType,
+              storedPath,
+              sizeBytes,
+              category,
+              contentHash,
+            }),
+          );
         const screenshots = selectedImageCache.get(itemId) || [];
         const papers = normalizePaperContextEntries(
           selectedPaperContextCache.get(itemId),
@@ -181,54 +219,63 @@ export function bindComposeDraft(options: {
     });
   };
 
-  const key = getKey();
-  const itemId = getItemId();
-  if (key) {
-    try {
-      const draft =
-        draftInputCache.get(key) || Zotero.Prefs.get(DRAFT + key, true);
-      if (typeof draft === "string" && draft) inputBox.value = draft;
-    } catch (_) {
-      /* ignore unavailable pref */
-    }
-    try {
-      const raw = Zotero.Prefs.get(COMPOSE + key, true);
-      if (itemId && typeof raw === "string" && raw) {
-        const snapshot = JSON.parse(raw) as {
-          files?: ChatAttachment[];
-          screenshots?: string[];
-          papers?: PaperContextRef[];
-          textContexts?: SelectedTextContext[];
-        };
-        if (Array.isArray(snapshot.files) && snapshot.files.length) {
-          selectedFileAttachmentCache.set(itemId, snapshot.files);
-        }
-        if (
-          Array.isArray(snapshot.screenshots) &&
-          snapshot.screenshots.length
-        ) {
-          selectedImageCache.set(itemId, snapshot.screenshots);
-        }
-        if (Array.isArray(snapshot.papers) && snapshot.papers.length) {
-          selectedPaperContextCache.set(itemId, snapshot.papers);
-        }
-        if (
-          Array.isArray(snapshot.textContexts) &&
-          snapshot.textContexts.length
-        ) {
-          setSelectedTextContextEntries(key, snapshot.textContexts);
-        }
+  const flush = () => {
+    draftSave.flush();
+    composeSave.flush();
+  };
+  const restore = (resetInput = true) => {
+    if (resetInput) inputBox.value = "";
+    const key = getKey();
+    const itemId = getItemId();
+    if (key) {
+      try {
+        const draft =
+          draftInputCache.get(key) || Zotero.Prefs.get(DRAFT + key, true);
+        if (typeof draft === "string" && draft) inputBox.value = draft;
+      } catch (_) {
+        /* ignore unavailable pref */
       }
-    } catch (_) {
-      /* ignore malformed snapshot */
+      try {
+        const raw = Zotero.Prefs.get(COMPOSE + key, true);
+        if (itemId && typeof raw === "string" && raw) {
+          const snapshot = JSON.parse(raw) as {
+            files?: ChatAttachment[];
+            screenshots?: string[];
+            papers?: PaperContextRef[];
+            textContexts?: SelectedTextContext[];
+          };
+          if (Array.isArray(snapshot.files) && snapshot.files.length) {
+            selectedFileAttachmentCache.set(itemId, snapshot.files);
+          }
+          if (
+            Array.isArray(snapshot.screenshots) &&
+            snapshot.screenshots.length
+          ) {
+            selectedImageCache.set(itemId, snapshot.screenshots);
+          }
+          if (Array.isArray(snapshot.papers) && snapshot.papers.length) {
+            selectedPaperContextCache.set(itemId, snapshot.papers);
+          }
+          if (
+            Array.isArray(snapshot.textContexts) &&
+            snapshot.textContexts.length
+          ) {
+            setSelectedTextContextEntries(key, snapshot.textContexts);
+          }
+        }
+      } catch (_) {
+        /* ignore malformed snapshot */
+      }
     }
-  }
+  };
+  restore(false);
   inputBox.addEventListener("input", scheduleDraftSave);
   const cancelSaves = () => {
     draftSave.cancel();
     composeSave.cancel();
   };
-  const reset = () => {
+  const reset = (target?: number) => {
+    if (target !== undefined && getKey() !== target) return;
     cancelSaves();
     inputBox.value = "";
     // Refreshing previews normally schedules a compose save; don't re-create
@@ -241,6 +288,8 @@ export function bindComposeDraft(options: {
   };
   panelResets.add(reset);
   return {
+    flush,
+    restore,
     scheduleComposeStateSave,
     clearDraftInput() {
       draftSave.cancel();

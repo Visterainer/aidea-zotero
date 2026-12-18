@@ -82,8 +82,10 @@ function activeIDs(): Set<number> {
   return new Set(
     getTranslationQueue()
       .getState()
-      .items.filter((row) =>
-        ["queued", "running", "interrupted"].includes(row.status),
+      .items.filter(
+        (row) =>
+          ["queued", "running", "interrupted"].includes(row.status) ||
+          !!row.pendingDelivery,
       )
       .map((row) => row.attachmentID),
   );
@@ -104,9 +106,9 @@ async function resolveRows(items: readonly Zotero.Item[]) {
     result.push({
       attachmentID: attachment.id,
       title: String(
-        parent?.getDisplayTitle?.() ||
+        attachment.attachmentFilename ||
           attachment.getDisplayTitle?.() ||
-          attachment.attachmentFilename ||
+          parent?.getDisplayTitle?.() ||
           `#${attachment.id}`,
       ),
     });

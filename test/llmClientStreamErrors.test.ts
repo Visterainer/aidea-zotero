@@ -163,6 +163,98 @@ describe("llmClient audit regressions", function () {
       assert.equal(await result, "Whole answer");
     });
 
+    it("does not save incomplete non-streamed answers as titles, notes or summaries", async function () {
+      for (const [apiBase, payload, issue] of [
+        [
+          CHAT_BASE,
+          {
+            choices: [
+              { finish_reason: "length", message: { content: "half" } },
+            ],
+          },
+          "limit",
+        ],
+        [
+          CHAT_BASE,
+          { choices: [{ finish_reason: null, message: { content: "half" } }] },
+          "unconfirmed",
+        ],
+        [
+          CHAT_BASE,
+          {
+            choices: [
+              {
+                finish_reason: "stop",
+                message: { content: "half", refusal: "cannot comply" },
+              },
+            ],
+          },
+          "filtered",
+        ],
+        [
+          RESPONSES_BASE,
+          {
+            status: "incomplete",
+            output_text: "half",
+            incomplete_details: { reason: "max_output_tokens" },
+          },
+          "limit",
+        ],
+        [
+          RESPONSES_BASE,
+          {
+            status: "completed",
+            output: [
+              {
+                status: "incomplete",
+                content: [{ type: "output_text", text: "half" }],
+              },
+            ],
+          },
+          "interrupted",
+        ],
+      ] as const) {
+        globalThis.fetch = (async () =>
+          new Response(JSON.stringify(payload))) as typeof globalThis.fetch;
+        const p = {
+          apiBase,
+          apiKey: "test",
+          model: "fixture",
+          prompt: "hello",
+        };
+        assert.include((await rejection(llmClient.callLLM(p))).message, issue);
+        const events: string[] = [];
+        await llmClient.callLLMStream(
+          { ...p, onStreamIssue: (x) => events.push(x) },
+          () => {},
+        );
+        assert.deepEqual(events, [issue]);
+      }
+    });
+
+    it("keeps errors from a buffered JSON provider visible when response.body is null", async function () {
+      const payload = { error: { message: "request not accepted" } };
+      globalThis.fetch = (async () =>
+        ({
+          ok: true,
+          status: 200,
+          body: null,
+          text: async () => JSON.stringify(payload),
+        }) as Response) as typeof globalThis.fetch;
+      const failure = await rejection(
+        llmClient.callLLMStream(
+          {
+            apiBase: CHAT_BASE,
+            apiKey: "test",
+            model: "fixture",
+            prompt: "hello",
+          },
+          () => {},
+        ),
+      );
+      assert.include(failure.message, "request not accepted");
+    });
+
     it("does not treat a null error field as a failure", async function () {
       const { result } = streamWith(
         `data: ${JSON.stringify({

@@ -1,5 +1,6 @@
 pref("enable", true);
 pref("defaultCitationsEnabled", true);
+pref("memory.enabled", true);
 pref("input", "This is input");
 pref("apiBase", "oauth://openai-codex");
 pref("apiKey", "");
@@ -37,6 +38,7 @@ pref("authorProfiles.provider", "");
 pref("authorProfiles.language", "");
 pref("selectionTranslate.enabled", true);
 pref("selectionTranslate.auto", true);
+pref("selectionTranslate.allowDocument", false);
 pref("selectionTranslate.showCopyButton", true);
 pref("selectionTranslate.showAddToNoteButton", true);
 pref("selectionTranslate.writeToAnnotation", false);

@@ -21,32 +21,36 @@ export const readFileAsDataURL = async (
   });
 };
 
-export const readFileAsText = async (
-  owner: Element,
-  file: File,
-): Promise<string> => {
-  const view = owner.ownerDocument?.defaultView;
-  const FileReaderCtor = view?.FileReader || globalThis.FileReader;
-  return await new Promise<string>((resolve, reject) => {
-    const reader = new FileReaderCtor();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-        return;
-      }
-      reject(new Error("Invalid text result"));
-    };
-    reader.onerror = () =>
-      reject(reader.error || new Error("File read failed"));
-    reader.readAsText(file);
-  });
-};
+// Bound decoding, including restored text drafts, even when an original is
+// large. Preserve the raw bytes in the managed file for download/upload.
+export function decodeAttachmentText(bytes: Uint8Array): string {
+  const label =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? "utf-16le"
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? "utf-16be"
+        : "utf-8";
+  return new TextDecoder(label)
+    .decode(bytes.subarray(0, PDF_TEXT_MAX_CHARS * 4))
+    .slice(0, PDF_TEXT_MAX_CHARS);
+}
+export async function readAttachmentText(path: string) {
+  return decodeAttachmentText(
+    await IOUtils.read(path, { maxBytes: PDF_TEXT_MAX_CHARS * 4 }),
+  );
+}
+export const readFileAsText = async (owner: Element, file: File) =>
+  decodeAttachmentText(
+    new Uint8Array(
+      await readFileAsArrayBuffer(owner, file.slice(0, PDF_TEXT_MAX_CHARS * 4)),
+    ),
+  );
 
 export const readFileAsArrayBuffer = async (
   owner: Element,
-  file: File,
+  file: Blob,
 ): Promise<ArrayBuffer> => {
-  const withArrayBuffer = file as File & {
+  const withArrayBuffer = file as Blob & {
     arrayBuffer?: () => Promise<ArrayBuffer>;
   };
   if (typeof withArrayBuffer.arrayBuffer === "function") {
@@ -166,7 +170,8 @@ export async function extractTextFromPdfBuffer_fallback(
     let buffer: ArrayBuffer | undefined;
     const io = (globalThis as any).IOUtils;
     if (io?.read) {
-      const data = await io.read(filePath);
+      const data = await io.read(filePath, { maxBytes: 50 * 1024 * 1024 + 1 });
+      if (data?.byteLength > 50 * 1024 * 1024) return undefined;
       if (data instanceof Uint8Array) {
         buffer = data.buffer as ArrayBuffer;
       }
@@ -287,8 +292,8 @@ export async function extractTextFromStoredFile(
     // HTML / XHTML — strip tags to get raw text
     if (lower.includes("html") || lower.includes("xhtml")) {
       let htmlContent: string | undefined;
-      if (zFile.getContentsAsync) {
-        htmlContent = String((await zFile.getContentsAsync(filePath)) || "");
+      if (typeof IOUtils !== "undefined") {
+        htmlContent = await readAttachmentText(filePath);
       }
       if (htmlContent) {
         // Simple tag stripper
@@ -329,8 +334,8 @@ export async function extractTextFromStoredFile(
       lower.includes("javascript") ||
       lower.includes("typescript")
     ) {
-      if (zFile.getContentsAsync) {
-        const text = String((await zFile.getContentsAsync(filePath)) || "");
+      if (typeof IOUtils !== "undefined") {
+        const text = await readAttachmentText(filePath);
         return text.slice(0, PDF_TEXT_MAX_CHARS) || undefined;
       }
     }

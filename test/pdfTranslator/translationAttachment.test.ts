@@ -27,6 +27,8 @@ describe("pdfTranslator translation source selection", function () {
 
   it("prefers the best locally available PDF, skipping missing/deleted files", async function () {
     const original = (globalThis as any).Zotero;
+    const io = (globalThis as any).IOUtils;
+    (globalThis as any).IOUtils = { exists: async () => true };
     const pdf = (id: number, path: string | false) => ({
       id,
       isAttachment: () => true,
@@ -51,6 +53,15 @@ describe("pdfTranslator translation source selection", function () {
       assert.equal((await resolveSourcePdf(parent as any))?.attachment, best);
       best.getFilePathAsync = async () => false;
       assert.equal((await resolveSourcePdf(parent as any))?.attachment, first);
+      first.getFilePathAsync = async () => "/ORIGINAL.PDF";
+      assert.equal(
+        (await resolveSourcePdf(parent as any))?.pdfPath,
+        "/ORIGINAL.PDF",
+      );
+      first.getFilePathAsync = async () =>
+        "/AIdea-attachment-L1-ABCDEFGH.zh-CN.mono.pdf";
+      assert.isNull(await resolveSourcePdf(parent as any));
+      assert.equal((await resolveSourcePdf(first as any))?.attachment, first);
       assert.isNull(await resolveSourcePdf(deleted as any));
       assert.isNull(
         findPdfAttachment({
@@ -59,6 +70,7 @@ describe("pdfTranslator translation source selection", function () {
         } as any),
       );
     } finally {
+      (globalThis as any).IOUtils = io;
       (globalThis as any).Zotero = original;
     }
   });

@@ -98,6 +98,8 @@ export interface TranslationEnvUpdateResult {
 }
 
 const verifiedRuntime = new Map<string, number>();
+type RuntimeHealth = { ok: boolean; detail?: string };
+const runningRuntimeChecks = new Map<string, Promise<RuntimeHealth>>();
 let updateInProgress: Promise<TranslationEnvUpdateResult> | null = null;
 
 function bundledCatalog(): Catalog {
@@ -257,10 +259,30 @@ export async function verifyTranslationEnvironmentRuntime(
   force = false,
 ): Promise<{ ok: boolean; detail?: string }> {
   if (env.status !== "ready") return { ok: false, detail: env.status };
-  const checkedAt = verifiedRuntime.get(env.venvDir) || 0;
-  if (!force && Date.now() - checkedAt < RUNTIME_CHECK_INTERVAL_MS) {
+  // Opening the Translate tab and immediately starting a job can race.
+  // Importing the Python CLI initializes the same SQLite cache in both
+  // processes, so join a live probe even if a manual refresh was requested.
+  const existing = runningRuntimeChecks.get(env.venvDir);
+  if (existing) return existing;
+  const checkedAt = verifiedRuntime.get(env.venvDir);
+  if (
+    !force &&
+    checkedAt !== undefined &&
+    Date.now() - checkedAt < RUNTIME_CHECK_INTERVAL_MS
+  )
     return { ok: true };
+  const task = checkRuntime(env);
+  runningRuntimeChecks.set(env.venvDir, task);
+  try {
+    return await task;
+  } finally {
+    runningRuntimeChecks.delete(env.venvDir);
   }
+}
+
+async function checkRuntime(
+  env: Extract<EnvStatus, { status: "ready" }>,
+): Promise<RuntimeHealth> {
   try {
     const code = "from pdf2zh_next.main import cli";
     const selected = getRecordedTranslationEnvironments().find(
@@ -274,7 +296,14 @@ export async function verifyTranslationEnvironmentRuntime(
       }
       await verifyLockedPackages(env.pythonBin, lockPath);
     }
-    await runCmd(env.pythonBin, ["-c", code]);
+    try {
+      await runCmd(env.pythonBin, ["-c", code]);
+    } catch (error) {
+      // A separate instance can still be initializing the shared DB.
+      if (!/database is locked/i.test(String(error))) throw error;
+      await new Promise<void>((resolve) => setTimeout(resolve, 450));
+      await runCmd(env.pythonBin, ["-c", code]);
+    }
     if (
       selected &&
       baseName(selected.dir).startsWith("aidea-translate-env-v2-")

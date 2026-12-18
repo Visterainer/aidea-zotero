@@ -11,7 +11,7 @@ export function classifyFailure(message: string): QueuePauseKind | "document" {
   // Log records also contain page numbers, token counts and foo.py:429.
   // Only interpret a number as a status when the diagnostic identifies it.
   const status =
-    /\b(?:http(?:\/\d(?:\.\d)?)?\s+|(?:status(?: code)?|error code)\s*[:=]?\s*)(401|403|429|502|503|504)\b/g;
+    /\b(?:http(?:\/\d(?:\.\d)?)?\s+|(?:status(?: code)?|error code)\s*[:=]?\s*)(401|403|408|429|500|502|503|504)\b/g;
   const codes = Array.from(text.matchAll(status), (match) => match[1]);
   if (
     codes.includes("429") ||
@@ -31,7 +31,7 @@ export function classifyFailure(message: string): QueuePauseKind | "document" {
     return "credentials";
   }
   if (
-    codes.some((code) => ["502", "503", "504"].includes(code)) ||
+    codes.some((code) => ["408", "500", "502", "503", "504"].includes(code)) ||
     /networkerror|apiconnectionerror|apitimeouterror|urlopen error|econnrefused|econnreset|enotfound|etimedout|connection (refused|reset|error|aborted|timed out)|could not connect|failed to connect|cannot connect|name resolution|getaddrinfo|\bssl:|sslerror|certificate.verify|proxyerror|proxy connection|tunnel connection failed/.test(
       text,
     )

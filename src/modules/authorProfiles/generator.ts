@@ -3,9 +3,10 @@ import { AUTHOR_PROFILE_SYSTEM_PROMPT } from "../../utils/llmPrompts";
 import { getSelectedProfileForItem } from "../contextPanel/prefHelpers";
 import {
   getModelChoices,
-  type ModelChoice,
+  boundChoice,
+  choiceProfile,
 } from "../contextPanel/setupHandlers/controllers/modelSelectionController";
-import { providerToMarker, type OAuthProviderId } from "../../utils/oauthCli";
+
 import type {
   AuthorContact,
   AuthorProfileInput,
@@ -17,69 +18,24 @@ import type { AuthorProfileCopy } from "./i18n";
 import { getAuthorProfileCopy } from "./i18n";
 import { getAuthorProfileLanguage, getStringPref, truncateText } from "./utils";
 
-const KNOWN_OAUTH_PROVIDERS = new Set<string>([
-  "openai-codex",
-  "github-copilot",
-]);
-
-type AuthorProfileModelConfig = ReturnType<typeof getSelectedProfileForItem>;
-
-function isOAuthProviderId(
-  value: string | undefined,
-): value is OAuthProviderId {
-  return Boolean(value && KNOWN_OAUTH_PROVIDERS.has(value));
-}
-
-function choiceMatchesSavedModel(
-  choice: ModelChoice,
-  model: string,
-  provider: string,
-): boolean {
-  if (choice.model !== model) return false;
-  if (!provider) return true;
-  return choice.providerId === provider || choice.provider === provider;
-}
-
-function resolveModelConfigFromChoice(
-  choice: ModelChoice,
-  profiles: ReturnType<typeof getModelChoices>["profiles"],
-): AuthorProfileModelConfig | null {
-  let apiBase = choice.apiBase || "";
-  let apiKey = choice.apiKey || "";
-  if (!apiBase && isOAuthProviderId(choice.providerId)) {
-    apiBase = providerToMarker(choice.providerId);
-  }
-  if (!apiBase) {
-    const profile = profiles[choice.key];
-    apiBase = profile?.apiBase || "";
-    apiKey = profile?.apiKey || "";
-  }
-  const model = choice.model || profiles[choice.key]?.model || "";
-  if (!model || !apiBase) return null;
-  return {
-    key: choice.key,
-    apiBase,
-    apiKey,
-    model,
-  };
-}
-
-function resolveAuthorProfileModel(
-  item: Zotero.Item,
-): AuthorProfileModelConfig {
-  const fallback = getSelectedProfileForItem(item.id);
-  const savedModel = getStringPref("authorProfiles.model").trim();
-  if (!savedModel) return fallback;
-
-  const savedProvider = getStringPref("authorProfiles.provider").trim();
-  const { profiles, choices } = getModelChoices();
-  const choice =
-    choices.find((entry) =>
-      choiceMatchesSavedModel(entry, savedModel, savedProvider),
-    ) || choices.find((entry) => entry.model === savedModel);
-  if (!choice) return fallback;
-
-  return resolveModelConfigFromChoice(choice, profiles) || fallback;
+function resolveAuthorProfileModel(item: Zotero.Item) {
+  const model = getStringPref("authorProfiles.model").trim();
+  const provider = getStringPref("authorProfiles.provider").trim();
+  const choice = model
+    ? choiceProfile(
+        boundChoice(
+          getModelChoices().choices,
+          model,
+          provider,
+          getStringPref("authorProfiles.routeStamp"),
+        ),
+      )
+    : getSelectedProfileForItem(item.id);
+  if (!choice?.apiBase || !choice.model)
+    throw new Error(
+      "Please reselect an available author profile model. / 请重新选择可用的作者介绍模型。",
+    );
+  return choice;
 }
 
 function buildAuthorFacts(author: PaperAuthor): Record<string, unknown> {

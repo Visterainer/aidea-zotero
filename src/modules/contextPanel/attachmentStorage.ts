@@ -10,12 +10,20 @@ type PathUtilsLike = {
 
 type IOUtilsLike = {
   exists?: (path: string) => Promise<boolean>;
-  read?: (path: string) => Promise<Uint8Array | ArrayBuffer>;
+  read?: (
+    path: string,
+    options?: { maxBytes: number },
+  ) => Promise<Uint8Array | ArrayBuffer>;
+  computeHexDigest?: (path: string, algorithm: "sha256") => Promise<string>;
   makeDirectory?: (
     path: string,
     options?: { createAncestors?: boolean; ignoreExisting?: boolean },
   ) => Promise<void>;
-  write?: (path: string, data: Uint8Array) => Promise<unknown>;
+  write?: (
+    path: string,
+    data: Uint8Array,
+    options?: { tmpPath: string },
+  ) => Promise<unknown>;
   copy?: (sourcePath: string, destPath: string) => Promise<void>;
   remove?: (
     path: string,
@@ -216,7 +224,7 @@ function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return buffer;
 }
 
-async function computeSHA256Hex(bytes: Uint8Array): Promise<string> {
+export async function computeSHA256Hex(bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle?.digest) {
     throw new Error("WebCrypto subtle.digest unavailable");
@@ -374,7 +382,13 @@ export function extractManagedBlobHash(storedPath: string | undefined): string {
   if (!normalized.startsWith(prefix)) return "";
   const rest = normalized.slice(prefix.length);
   const segments = rest.split("/");
-  if (segments.some((seg) => seg === "..")) return "";
+  if (
+    segments.length !== 2 ||
+    !segments[1] ||
+    segments[1] === "." ||
+    segments[1] === ".."
+  )
+    return "";
   const hash = segments[0] || "";
   return normalizeHash(hash) || "";
 }
@@ -421,6 +435,46 @@ export async function persistAttachmentBlob(
   );
 }
 
+/** Only the current library's content-addressed tree may be repaired or
+ * unlinked. A profile transferred to another computer can carry stale paths. */
+export function managedBlobLocation(path: string, hash: string): boolean {
+  if (!hash || extractManagedBlobHash(path) !== hash) return false;
+  if (!Zotero.File?.pathToFile) return true;
+  try {
+    const root = getChatAttachmentsRootDir();
+    for (const part of [
+      root,
+      joinPath(root, "blobs"),
+      getBlobDir(hash),
+      path,
+    ]) {
+      const file = Zotero.File.pathToFile(part);
+      if (file.exists() && file.isSymlink()) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function blobMatches(path: string, hash: string, size?: number) {
+  const io = getIOUtils();
+  try {
+    if (io?.computeHexDigest)
+      return (await io.computeHexDigest(path, "sha256")).toLowerCase() === hash;
+    const bytes =
+      io?.read && size !== undefined
+        ? new Uint8Array(await io.read(path, { maxBytes: size + 1 }))
+        : await readBytes(path);
+    return (
+      (size === undefined || size === bytes.length) &&
+      (await computeSHA256Hex(bytes)) === hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function persistBlobBytes(
   contentHash: string,
   fileName: string,
@@ -437,26 +491,38 @@ async function persistBlobBytes(
     typeof rows?.[0]?.path === "string" && rows[0].path.trim()
       ? rows[0].path.trim()
       : "";
-  if (existingPath && (await pathExists(existingPath))) {
-    // A re-attached file starts as an unreferenced draft; refresh its age so
-    // the blob GC (which spares recent blobs) cannot delete it before send.
-    await Zotero.DB.queryAsync(
-      `UPDATE ${ATTACHMENT_BLOBS_TABLE} SET created_at = ? WHERE hash = ?`,
-      [Date.now(), contentHash],
-    );
-    return {
-      storedPath: existingPath,
-      contentHash,
-      sizeBytes: bytes.byteLength,
-    };
-  }
   const fallbackName = sanitizeFileName(fileName || "") || `${contentHash}.bin`;
-  const storedPath = existingPath || getBlobPath(contentHash, fallbackName);
-  await ensureDir(getParentPath(storedPath));
-  await writeBytes(storedPath, bytes);
+  const storedPath =
+    existingPath && extractManagedBlobHash(existingPath) === contentHash
+      ? existingPath
+      : getBlobPath(contentHash, fallbackName);
+  if (!managedBlobLocation(storedPath, contentHash))
+    throw new Error("Invalid attachment storage location");
+  if (
+    !(await pathExists(storedPath)) ||
+    !(await blobMatches(storedPath, contentHash, bytes.byteLength))
+  ) {
+    await ensureDir(getParentPath(storedPath));
+    if (!managedBlobLocation(storedPath, contentHash))
+      throw new Error("Invalid attachment storage location");
+    const io = getIOUtils();
+    if (io?.write) {
+      const tmpPath = joinPath(
+        getParentPath(storedPath),
+        ".aidea-" +
+          Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+      );
+      await io.write(storedPath, bytes, { tmpPath });
+    } else await writeBytes(storedPath, bytes);
+    if (!(await blobMatches(storedPath, contentHash, bytes.byteLength)))
+      throw new Error("Attachment integrity check failed / 附件校验失败");
+  }
+  // Re-attachment also refreshes the collection cutoff for a new draft.
   await Zotero.DB.queryAsync(
-    `INSERT OR REPLACE INTO ${ATTACHMENT_BLOBS_TABLE} (hash, path, size_bytes, created_at)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO ${ATTACHMENT_BLOBS_TABLE} (hash, path, size_bytes, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(hash) DO UPDATE SET
+       path = excluded.path, size_bytes = excluded.size_bytes, created_at = excluded.created_at`,
     [
       contentHash,
       storedPath,
@@ -487,6 +553,11 @@ export async function ensureAttachmentBlobFromPath(
       if (!(await pathExists(normalizedSource))) {
         throw new Error("Managed attachment file is missing");
       }
+      if (
+        !managedBlobLocation(normalizedSource, contentHash) ||
+        !(await blobMatches(normalizedSource, contentHash))
+      )
+        throw new Error("Managed attachment file has changed");
       await Zotero.DB.queryAsync(
         `INSERT INTO ${ATTACHMENT_BLOBS_TABLE} (hash, path, size_bytes, created_at)
          VALUES (?, ?, 0, ?)

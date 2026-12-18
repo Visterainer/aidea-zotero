@@ -1,10 +1,12 @@
 import { FilePickerHelper } from "zotero-plugin-toolkit";
 import {
+  countUnassignedChats,
   exportChatArchive,
   importChatArchive,
   type ExportScope,
 } from "../../utils/chatTransfer";
 import {
+  encodeChatArchive,
   MAX_BUNDLE_BYTES,
   packChatBundle,
   readChatBundle,
@@ -72,8 +74,8 @@ export function bindChatTransferMenu(options: {
       win as unknown as mozIDOMWindowProxy,
       label("导出聊天记录", "Export chats"),
       label(
-        "选择导出内容。Zotero 管理的论文原件不重复打包。",
-        "Choose what to export. Zotero-managed paper originals are not bundled.",
+        "选择导出内容。单个资源上限 50 MiB，ZIP 总量上限 128 MiB。Zotero 管理的论文原件不重复打包。",
+        "Choose what to export. Limit 50 MiB per file and 128 MiB per ZIP. Zotero-managed originals are excluded.",
       ),
       Ci.nsIPromptService.BUTTON_TITLE_IS_STRING! *
         (Ci.nsIPromptService.BUTTON_POS_0! +
@@ -103,6 +105,16 @@ export function bindChatTransferMenu(options: {
         ),
       );
     const blobs = includeResources ? new Map<string, Uint8Array>() : undefined;
+    if (!scope.conversationKey && !scope.paperItemID) {
+      const unknown = await countUnassignedChats();
+      if (unknown)
+        scope.includeUnassigned = win.confirm(
+          label(
+            `有 ${unknown} 个旧会话无法确认所属文库，可能来自其他群组。要额外包含这些会话吗？取消则只导出当前文库。`,
+            `${unknown} old chats have no verified library and may belong to other groups. Include them too? Cancel to export this library alone.`,
+          ),
+        );
+    }
     const archive = await exportChatArchive(scope, blobs);
     if (!archive.conversations.length) {
       win.alert(label("没有可导出的会话。", "No conversations to export."));
@@ -110,7 +122,7 @@ export function bindChatTransferMenu(options: {
     }
     const bytes = blobs
       ? await packChatBundle({ archive, blobs })
-      : new TextEncoder().encode(JSON.stringify(archive, null, 2));
+      : encodeChatArchive(archive);
     const size =
       bytes.length < 1024 * 1024
         ? `${Math.ceil(bytes.length / 1024)} KiB`

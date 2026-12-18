@@ -126,3 +126,126 @@ def publish_outputs(staged, destination):
                     original.unlink()
             raise
     return [path.name for path in published if path.suffix == ".pdf"]
+
+
+def restore_navigation(source, target, *, transforms=None, dual=False, alternating=False, translated_first=False):
+    """Restore navigation after page assembly, when every destination exists.
+
+    Links and outlines from get_links / get_toc use the visible page system.
+    A bilingual document links to the original side or original alternating page.
+    """
+    paired = dual and alternating
+    if len(target) != len(source) * (2 if paired else 1):
+        raise ValueError("Output page count does not match the original PDF")
+    transforms = transforms or {}
+
+    def number(i):
+        return i * 2 + int(translated_first) if paired else i
+
+    def matrix(i):
+        if i in transforms:
+            return transforms[i]
+        if not dual or paired:
+            return pdf.Identity
+        rect, page = source[i].rect, target[number(i)].rect
+        return pdf.Matrix(1, 0, 0, 1, page.width - rect.width if translated_first else 0,
+                          (page.height - rect.height) / 2)
+
+    def remap(link):
+        mapped = {k: v for k, v in link.items() if k not in ("xref", "id")}
+        if link.get("kind") == pdf.LINK_GOTO:
+            dest = link.get("page", -1)
+            if not isinstance(dest, int) or not 0 <= dest < len(source):
+                return None
+            point = link.get("to")
+            mapped.update(page=number(dest), to=(point * matrix(dest)
+                          if isinstance(point, pdf.Point) else pdf.Point(0, 0)))
+        elif link.get("kind") != pdf.LINK_URI:
+            return None
+        return mapped
+
+    def key(link):
+        return (link.get("kind"), link.get("page"), link.get("uri"),
+                tuple(round(val, 1) for val in link["from"]))
+
+    changed = False
+    for i, original in enumerate(source):
+        links = original.get_links()
+        if not links:
+            continue
+        page = target[number(i)]
+        known = {key(link) for link in page.get_links()}
+        for link in links:
+            mapped = remap(link)
+            if not mapped:
+                continue
+            rect = (link["from"] * matrix(i)) & page.rect
+            if rect.is_empty:
+                continue
+            mapped["from"] = rect
+            if key(mapped) not in known:
+                page.insert_link(mapped)
+                known.add(key(mapped))
+                changed = True
+
+    labels = source.get_page_labels()
+    if labels:
+        if paired:
+            labels = [
+                dict(startpage=2 * i + side, prefix=page.get_label(), style="", firstpagenum=1)
+                for i, page in enumerate(source) for side in range(2)
+            ]
+        if labels != target.get_page_labels():
+            target.set_page_labels(labels)
+            changed = True
+    toc = source.get_toc(simple=False)
+    if toc:
+        restored = []
+        for level, title, page, dest in toc:
+            mapped = remap(dest)
+            if mapped:
+                restored.append([level, title, mapped.get("page", -2) + 1, mapped])
+            else:
+                restored.append([level, title, number(page - 1) + 1 if 0 < page <= len(source) else -1])
+        target.set_toc(restored, collapse=0)
+        changed = True
+    return changed
+
+
+def finalize_output(source_path, output_path, *, dual, alternating, translated_first, log):
+    """Validate the *final* postprocessed file and return its immutable delivery identity."""
+    import hashlib
+
+    path = Path(output_path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing PDF artifact")
+    with pdf.open(source_path) as source:
+        expected = len(source) * (2 if dual and alternating else 1)
+        with TemporaryDirectory(dir=path.parent, prefix=".aidea-navigation-") as temp:
+            staged = Path(temp) / path.name
+            with pdf.open(path) as output:
+                if (not output.is_pdf or output.needs_pass or output.is_repaired
+                        or not len(output) or len(output) != expected):
+                    raise ValueError(f"Invalid or incomplete PDF ({path.name})")
+                try:
+                    if restore_navigation(source, output, dual=dual, alternating=alternating,
+                                          translated_first=translated_first):
+                        output.save(staged, deflate=True, garbage=3)
+                except (RuntimeError, TypeError, ValueError, IndexError, KeyError) as exc:
+                    # A broken outline must never replace an otherwise valid artifact.
+                    staged.unlink(missing_ok=True)
+                    log("Could not fully restore PDF navigation: " + type(exc).__name__)
+            if staged.exists():
+                os.replace(staged, path)
+    with pdf.open(path) as result:
+        if (not result.is_pdf or result.needs_pass or result.is_repaired or len(result) != expected):
+            raise ValueError(f"Invalid or incomplete PDF ({path.name})")
+        for page in result:
+            if page.rect.is_empty or page.rect.is_infinite:
+                raise ValueError(f"Invalid page geometry in {path.name}")
+            # Force MuPDF to parse the actual page streams at bounded resolution.
+            scale = min(1, 64 / max(page.rect.width, page.rect.height))
+            page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False)
+    with path.open("rb") as stream:
+        return {"size": path.stat().st_size, "pages": expected,
+                "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}

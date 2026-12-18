@@ -174,6 +174,23 @@ function buildBadgeForStructured(
   return parts.join(" · ");
 }
 
+export function isReusableCard(
+  card?: LinkCardMetadata,
+): card is LinkCardMetadata {
+  if (!card) return false;
+  if (!card.degraded) return true;
+  const age = Date.now() - Number(card.fetchedAt);
+  return age >= 0 && age < CARD_FAILURE_TTL_MS;
+}
+
+function isOffline(): boolean {
+  try {
+    return typeof Services !== "undefined" && Boolean(Services.io?.offline);
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveLinkCard(
   rawUrl: string,
   options: {
@@ -208,7 +225,7 @@ export async function resolveLinkCard(
   const fromPersisted = options.cachedCards?.find(
     (card) => card?.url && webUrlKey(card.url) === targetKey,
   );
-  if (fromPersisted) return fromPersisted;
+  if (fromPersisted && !fromPersisted.degraded) return fromPersisted;
 
   // Level 1b: Grounded webSources from this message (zero extra requests!)
   const fromSource = options.webSources?.find(
@@ -223,6 +240,12 @@ export async function resolveLinkCard(
   // Level 1c: Session LRU cache
   const fromMemory = getCachedCard(normalized);
   if (fromMemory) return fromMemory;
+  if (isReusableCard(fromPersisted)) return fromPersisted;
+  if (isOffline() || options.signal?.aborted)
+    return buildFallbackLinkCard(normalized, {
+      fallbackTitle: options.fallbackTitle,
+      degraded: true,
+    });
 
   // Deduplicate concurrent requests for the same URL
   const existingFlight = inFlightCardRequests.get(targetKey);

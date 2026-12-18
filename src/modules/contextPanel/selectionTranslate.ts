@@ -1,3 +1,4 @@
+import { modelRouteStamp } from "./modelChoices";
 import { callLLM, callLLMStream } from "../../utils/llmClient";
 import {
   getSelectionTranslateReasoningEffort,
@@ -10,11 +11,12 @@ import {
 import { getZoteroItem } from "../../utils/zoteroItems";
 import {
   loadSelectionTranslateColdStartCache,
+  selectionCacheGeneration,
   saveSelectionTranslateColdStartCache,
   SELECTION_TRANSLATE_CACHE_SCHEMA_VERSION,
   type SelectionTranslateColdStartCache,
 } from "../../utils/selectionTranslateCacheStore";
-import { providerToMarker, type OAuthProviderId } from "../../utils/oauthCli";
+
 import { getStringPref } from "./prefHelpers";
 import { fnv1aHex } from "../../utils/hash";
 import {
@@ -36,14 +38,57 @@ import {
 import {
   getModelChoices,
   pickBestDefaultModel,
-  type ModelChoice,
+  boundChoice,
+  choiceProfile,
 } from "./setupHandlers/controllers/modelSelectionController";
 import { config } from "./constants";
 
 const DEFAULT_SOURCE_LANG = "auto";
 const DEFAULT_TARGET_LANG = "zh-CN";
 const COLD_START_CACHE_TEXT_LIMIT = 8000;
-const SELECTED_TEXT_CHAR_LIMIT = 12000;
+export const AUTO_TRANSLATE_LIMIT = 4000;
+const MAX_TRANSLATION_CHARS = 60000;
+export function splitTranslationSelection(text: string): string[] {
+  if (text.length > MAX_TRANSLATION_CHARS)
+    throw new Error(
+      "Selection exceeds 60,000 characters. Please select a shorter passage. / 选文超过 6 万字，请分段选择。",
+    );
+  const parts: string[] = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(text.length, start + 1600);
+    if (end < text.length) {
+      const segment = text.slice(start, end);
+      const split = Math.max(
+        segment.lastIndexOf("\n"),
+        segment.lastIndexOf("。"),
+        segment.lastIndexOf(". "),
+        segment.lastIndexOf("！"),
+        segment.lastIndexOf("? "),
+      );
+      if (split >= 800) end = start + split + 1;
+      else if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    }
+    parts.push(text.slice(start, end));
+    start = end;
+  }
+  return parts;
+}
+
+export function getSelectionDocumentTarget() {
+  const choice = selectionChoice();
+  return {
+    stamp: modelRouteStamp(choice),
+    label: choice
+      ? [choice.provider, choice.model].filter(Boolean).join(" · ")
+      : "",
+  };
+}
+
+export function allowSelectionDocumentContext() {
+  if (!getBooleanPref("selectionTranslate.allowDocument", false)) return false;
+  const { stamp } = getSelectionDocumentTarget();
+  return !!stamp && stamp === getStringPref("selectionTranslate.documentRoute");
+}
 
 type SelectionTranslatePrefs = {
   enabled: boolean;
@@ -78,11 +123,6 @@ export type SelectionTranslateResult = {
   model: string;
   provider?: string;
 };
-
-const KNOWN_OAUTH_PROVIDERS = new Set<string>([
-  "openai-codex",
-  "github-copilot",
-]);
 
 const LANGUAGE_LABELS: Record<string, string> = {
   auto: "Auto-detect",
@@ -160,77 +200,39 @@ export function getSelectionTranslateLanguageLabel(code: string): string {
   return LANGUAGE_LABELS[normalized] || normalized || "Unknown";
 }
 
-function isOAuthProviderId(
-  value: string | undefined,
-): value is OAuthProviderId {
-  return Boolean(value && KNOWN_OAUTH_PROVIDERS.has(value));
-}
-
-function choiceMatchesSavedModel(
-  choice: ModelChoice,
-  model: string,
-  provider: string,
-): boolean {
-  if (choice.model !== model) return false;
-  if (!provider) return true;
-  return choice.providerId === provider || choice.provider === provider;
-}
-
-function resolveModelConfigFromChoice(
-  choice: ModelChoice,
-  profiles: ReturnType<typeof getModelChoices>["profiles"],
-): SelectionTranslateModelConfig | null {
-  let apiBase = choice.apiBase || "";
-  let apiKey = choice.apiKey || "";
-  if (!apiBase && isOAuthProviderId(choice.providerId)) {
-    apiBase = providerToMarker(choice.providerId);
-  }
-  if (!apiBase) {
-    const profile = profiles[choice.key];
-    apiBase = profile?.apiBase || "";
-    apiKey = profile?.apiKey || "";
-  }
-  const model = choice.model || profiles[choice.key]?.model || "";
-  if (!model || !apiBase) return null;
-  return {
-    model,
-    providerId: choice.providerId,
-    providerLabel: choice.provider,
-    apiBase,
-    apiKey,
-  };
-}
-
-function resolveSelectionTranslateModel(): SelectionTranslateModelConfig | null {
+function selectionChoice() {
   const prefs = getSelectionTranslatePrefs();
-  const { profiles, choices } = getModelChoices();
-  let choice: ModelChoice | undefined;
-  if (prefs.model) {
-    choice =
-      choices.find((entry) =>
-        choiceMatchesSavedModel(entry, prefs.model, prefs.provider),
-      ) || choices.find((entry) => entry.model === prefs.model);
-  }
-  if (!choice) {
-    const bestModel = pickBestDefaultModel(choices);
-    choice = choices.find((entry) => entry.model === bestModel) || choices[0];
-  }
-  if (choice) return resolveModelConfigFromChoice(choice, profiles);
-  const primary = profiles.primary;
-  if (!primary.model || !primary.apiBase) return null;
-  return {
-    model: primary.model,
-    apiBase: primary.apiBase,
-    apiKey: primary.apiKey,
-  };
+  const { choices } = getModelChoices();
+  const model = prefs.model || pickBestDefaultModel(choices);
+  const choice = prefs.model
+    ? boundChoice(
+        choices,
+        model,
+        prefs.provider,
+        getStringPref("selectionTranslate.routeStamp"),
+      )
+    : prefs.provider
+      ? undefined
+      : choices.find((entry) => entry.model === model);
+  return choice;
+}
+function resolveSelectionTranslateModel(): SelectionTranslateModelConfig | null {
+  const choice = selectionChoice();
+  const profile = choiceProfile(choice);
+  return choice && profile
+    ? {
+        ...profile,
+        providerId: choice.providerId,
+        providerLabel: choice.provider,
+      }
+    : null;
 }
 
 function normalizeSelectedTextForTranslation(value: string): string {
   return String(value || "")
     .replace(/\r\n?/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
-    .trim()
-    .slice(0, SELECTED_TEXT_CHAR_LIMIT);
+    .trim();
 }
 
 function normalizeCacheText(value: string): string {
@@ -245,8 +247,6 @@ export function getSelectionTranslateContextFingerprint(
   title: string,
   abstractNote: string,
 ): string {
-  const first = documentContext.chunks[0] || "";
-  const last = documentContext.chunks[documentContext.chunks.length - 1] || "";
   const seed = [
     SELECTION_TRANSLATE_COLD_START_ALGORITHM_VERSION,
     itemId,
@@ -255,8 +255,8 @@ export function getSelectionTranslateContextFingerprint(
     documentContext.title,
     documentContext.fullLength,
     documentContext.chunks.length,
-    first.slice(0, 4000),
-    last.slice(-4000),
+    documentContext.sourceRevision || "",
+    ...documentContext.chunks.map(fnv1aHex),
   ].join("\n");
   return `${SELECTION_TRANSLATE_COLD_START_ALGORITHM_VERSION}-${documentContext.fullLength}-${documentContext.chunks.length}-${fnv1aHex(seed)}`;
 }
@@ -395,25 +395,47 @@ async function ensureColdStartCache(params: {
   prefs: SelectionTranslatePrefs;
   modelConfig: SelectionTranslateModelConfig;
   callbacks?: SelectionTranslateCallbacks;
+  warming?: boolean;
+  generation: number;
 }): Promise<SelectionTranslateColdStartCache | null> {
+  const { generation } = params;
+  const allowed = () =>
+    generation === selectionCacheGeneration() &&
+    allowSelectionDocumentContext() &&
+    isSelectionTranslateEnabled() &&
+    (!params.warming || isSelectionTranslateAutoEnabled()) &&
+    sameSelectionRoute(params.modelConfig);
+  if (!allowed()) return null;
   const metadata = getDocumentMetadata(
     params.documentItem,
     params.documentContext,
   );
-  const fingerprint = getSelectionTranslateContextFingerprint(
-    params.documentItem.id,
-    params.documentContext,
-    metadata.title,
-    metadata.abstractNote,
-  );
+  const fingerprint =
+    getSelectionTranslateContextFingerprint(
+      params.documentItem.id,
+      params.documentContext,
+      metadata.title,
+      metadata.abstractNote,
+    ) +
+    "-" +
+    fnv1aHex(
+      JSON.stringify([
+        params.prefs.sourceLang,
+        params.modelConfig.providerId,
+        params.modelConfig.model,
+        params.modelConfig.apiBase,
+      ]),
+    );
   const cached = await loadSelectionTranslateColdStartCache({
     itemId: params.documentItem.id,
     targetLang: params.prefs.targetLang,
     sourceFingerprint: fingerprint,
   });
+  if (!allowed()) return null;
   if (cached) return cached;
 
   const taskKey = [
+    generation,
     params.documentItem.id,
     params.prefs.targetLang,
     fingerprint,
@@ -441,6 +463,7 @@ async function ensureColdStartCache(params: {
       const completed = await runSelectionTranslateColdStartAttempts({
         attempts: sourceSet.attempts,
         run: async (currentAttempt) => {
+          if (!allowed()) throw new Error("Document context cancelled");
           const prompt = buildColdStartPrompt({
             title: metadata.title,
             paperText: currentAttempt.paperText,
@@ -504,7 +527,8 @@ async function ensureColdStartCache(params: {
       updatedAt: now,
       schemaVersion: SELECTION_TRANSLATE_CACHE_SCHEMA_VERSION,
     };
-    await saveSelectionTranslateColdStartCache(nextCache);
+    if (!allowed()) return null;
+    await saveSelectionTranslateColdStartCache(nextCache, generation);
     return nextCache;
   })();
 
@@ -514,6 +538,16 @@ async function ensureColdStartCache(params: {
   } finally {
     pendingColdStartTasks.delete(taskKey);
   }
+}
+
+function sameSelectionRoute(expected: SelectionTranslateModelConfig) {
+  const now = resolveSelectionTranslateModel();
+  return (
+    now?.model === expected.model &&
+    now.providerId === expected.providerId &&
+    now.apiBase === expected.apiBase &&
+    now.apiKey === expected.apiKey
+  );
 }
 
 export async function translateSelectedTextForReader(params: {
@@ -550,7 +584,11 @@ export async function translateSelectedTextForReader(params: {
     );
   }
 
-  const documentContext = await ensureDocumentContext(document);
+  const chunks = splitTranslationSelection(selectedText);
+  const generation = selectionCacheGeneration();
+  const documentContext = allowSelectionDocumentContext()
+    ? await ensureDocumentContext(document)
+    : null;
   throwIfAborted();
   const adapter = getDocumentAdapter(document.kind);
   const selectionPolicy = adapter?.selectionContextPolicy;
@@ -574,6 +612,7 @@ export async function translateSelectedTextForReader(params: {
       if (contextText) contextMode = "retrieved-document";
     } else {
       const cache = await ensureColdStartCache({
+        generation,
         documentItem: document.item,
         documentContext,
         prefs,
@@ -593,39 +632,64 @@ export async function translateSelectedTextForReader(params: {
   );
   // Do not clip the user-facing translation with COLD_START_CACHE_TEXT_LIMIT
   // (8000 chars); preserve the full translated output.
-  const translation = (
-    await callLLMStream(
-      {
-        systemPrompt: SELECTION_TRANSLATION_SYSTEM_PROMPT,
-        prompt: buildSelectionTranslatePrompt({
-          selectedText,
-          cacheText: contextText,
-          contextMode,
-          sourceLang: prefs.sourceLang,
-          targetLang: prefs.targetLang,
-        }),
-        model: modelConfig.model,
-        apiBase: modelConfig.apiBase,
-        apiKey: modelConfig.apiKey,
-        temperature: 0.2,
-        maxTokens: 1200,
-        signal: params.signal,
-        reasoningEffort: resolveRequestReasoningEffort(
-          modelConfig.apiBase,
-          modelConfig.model,
-          getSelectionTranslateReasoningEffort(),
-          modelConfig.apiKey,
-        ),
-      },
-      (delta) => {
-        if (delta && !params.signal?.aborted) {
-          params.callbacks?.onDelta?.(delta, prefs.targetLang);
-        }
-      },
+  const translated: string[] = [];
+  for (const part of chunks) {
+    throwIfAborted();
+    if (
+      !isSelectionTranslateEnabled() ||
+      !sameSelectionRoute(modelConfig) ||
+      (contextText &&
+        (!allowSelectionDocumentContext() ||
+          generation !== selectionCacheGeneration()))
     )
-  )
-    .replace(/\r\n/g, "\n")
-    .trim();
+      throw new Error(
+        "Translation settings changed. Please retry. / 翻译设置已改变，请重试。",
+      );
+    if (!part.trim()) continue;
+    if (translated.length)
+      params.callbacks?.onDelta?.("\n\n", prefs.targetLang);
+    let incomplete = false;
+    const piece = (
+      await callLLMStream(
+        {
+          onStreamIssue: () => {
+            incomplete = true;
+          },
+          systemPrompt: SELECTION_TRANSLATION_SYSTEM_PROMPT,
+          prompt: buildSelectionTranslatePrompt({
+            selectedText: part,
+            cacheText: contextText,
+            contextMode,
+            sourceLang: prefs.sourceLang,
+            targetLang: prefs.targetLang,
+          }),
+          model: modelConfig.model,
+          apiBase: modelConfig.apiBase,
+          apiKey: modelConfig.apiKey,
+          temperature: 0.2,
+          maxTokens: part.length > 500 ? 4096 : 1600,
+          signal: params.signal,
+          reasoningEffort: resolveRequestReasoningEffort(
+            modelConfig.apiBase,
+            modelConfig.model,
+            getSelectionTranslateReasoningEffort(),
+            modelConfig.apiKey,
+          ),
+        },
+        (delta) => {
+          if (delta && !params.signal?.aborted) {
+            params.callbacks?.onDelta?.(delta, prefs.targetLang);
+          }
+        },
+      )
+    )
+      .replace(/\r\n/g, "\n")
+      .trim();
+    if (!piece || incomplete)
+      throw new Error("Incomplete translation / 翻译不完整");
+    translated.push(piece);
+  }
+  const translation = translated.join("\n\n");
   if (!translation) {
     throw new Error("Selection translation returned empty content");
   }
@@ -642,7 +706,9 @@ export async function warmSelectionTranslateColdStartForReader(params: {
   callbacks?: SelectionTranslateCallbacks;
 }): Promise<boolean> {
   const prefs = getSelectionTranslatePrefs();
-  if (!prefs.enabled) return false;
+  if (!prefs.enabled || !prefs.auto || !allowSelectionDocumentContext())
+    return false;
+  const generation = selectionCacheGeneration();
 
   const modelConfig = resolveSelectionTranslateModel();
   if (!modelConfig) return false;
@@ -658,6 +724,8 @@ export async function warmSelectionTranslateColdStartForReader(params: {
   if (!documentContext?.chunks?.length) return false;
 
   const cache = await ensureColdStartCache({
+    generation,
+    warming: true,
     documentItem: document.item,
     documentContext,
     prefs,

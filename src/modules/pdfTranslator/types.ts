@@ -24,7 +24,12 @@ export interface TranslationStats {
   fallback?: number;
 }
 
+export type OutputReceipts = Record<
+  string,
+  { size: number; sha256: string; pages?: number }
+>;
 export interface ProgressData {
+  outputReceipts?: OutputReceipts;
   status: "init" | "running" | "done" | "error" | "cancelled";
   progress: number; // 0–100
   current?: number; // current page
@@ -47,6 +52,7 @@ export interface ProgressData {
 
 /** Parameters to start a translation */
 export interface TranslateParams {
+  segmentCacheDir?: string;
   pdfPath: string; // absolute path to the source PDF
   outputDir: string; // directory to write translated PDFs
   targetLang: string; // e.g. "zh-CN"
@@ -79,6 +85,9 @@ export interface TranslateParams {
 
 /** Task descriptor passed to aidea_bridge.py via task.json */
 export interface BridgeTask {
+  childProxy?: Record<string, string>;
+  segmentCacheDir?: string;
+  providerId?: string;
   pdf2zhBin: string;
   pdfPath: string;
   outputDir: string;

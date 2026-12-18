@@ -1,3 +1,10 @@
+import { trackStreamCompletion, type StreamReporter } from "./streamCompletion";
+import { childProxyEnvironment } from "./childProxy";
+export {
+  parseMacSystemProxy,
+  parseProxyUrl,
+  getSystemProxySignature,
+} from "./childProxy";
 import { fetchWithTokenPolicy } from "./tokenParameterPolicy";
 import { API_ENDPOINT, resolveEndpoint } from "./apiHelpers";
 import {
@@ -440,622 +447,6 @@ function getEnv(name: string): string {
   }
 }
 
-const PROXY_ENV_KEYS = [
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-];
-// What this plugin last exported, so it can be withdrawn again.
-let managedProxyEnvUrl = "";
-let managedProxyNoProxy = "";
-
-function setProxyEnv(proxyUrl: string, noProxy?: string): void {
-  // On Linux the "system proxy" is read from these very variables; copying
-  // one of them over the others would destroy a deliberate per-scheme setup.
-  if (currentPlatform() === "linux") return;
-  for (const key of PROXY_ENV_KEYS) {
-    setProcessEnv(key, proxyUrl);
-  }
-  managedProxyEnvUrl = proxyUrl;
-  const bypass = String(noProxy || "").trim();
-  if (bypass) {
-    setProcessEnv("NO_PROXY", bypass);
-    setProcessEnv("no_proxy", bypass);
-    managedProxyNoProxy = bypass;
-  }
-}
-
-/**
- * The system proxy is gone: withdraw the variables we exported, otherwise
- * the installer, `codex` and the translation engine keep dialling a dead
- * port until Zotero restarts. Variables someone else changed are left alone.
- */
-function clearManagedProxyEnv(): void {
-  if (!managedProxyEnvUrl && !managedProxyNoProxy) return;
-  if (managedProxyEnvUrl) {
-    for (const key of PROXY_ENV_KEYS) {
-      if (getEnv(key) === managedProxyEnvUrl) setProcessEnv(key, "");
-    }
-    managedProxyEnvUrl = "";
-  }
-  if (managedProxyNoProxy) {
-    for (const key of ["NO_PROXY", "no_proxy"]) {
-      if (getEnv(key) === managedProxyNoProxy) setProcessEnv(key, "");
-    }
-    managedProxyNoProxy = "";
-  }
-}
-
-export type SystemProxyConfig = {
-  httpHost?: string;
-  httpPort?: number;
-  httpsHost?: string;
-  httpsPort?: number;
-  socksHost?: string;
-  socksPort?: number;
-  socksVersion?: 4 | 5;
-  noProxy?: string;
-  envUrl?: string;
-};
-
-type ZoteroProxySnapshot = SystemProxyConfig & {
-  type: number;
-};
-
-export type ProxySyncDecision =
-  | "apply"
-  | "update-managed"
-  | "adopt-legacy-matching"
-  | "adopt-legacy-loopback"
-  | "skip-user-managed"
-  | "skip-non-manual";
-
-const PROXY_AUTO_APPLIED_PREF = "extensions.zotero.aidea.proxy.autoApplied";
-const PROXY_LAST_SIGNATURE_PREF = "extensions.zotero.aidea.proxy.lastSignature";
-const PROXY_LAST_MODE_PREF = "extensions.zotero.aidea.proxy.lastMode";
-
-function hasUsableSystemProxy(proxy: SystemProxyConfig): boolean {
-  return Boolean(
-    (proxy.httpHost && proxy.httpPort) ||
-    (proxy.httpsHost && proxy.httpsPort) ||
-    (proxy.socksHost && proxy.socksPort),
-  );
-}
-
-function parseHostPort(value: string): { host: string; port: number } | null {
-  const [host, portText] = String(value || "")
-    .trim()
-    .split(":");
-  const port = Number(portText);
-  if (!host || !Number.isInteger(port) || port <= 0) return null;
-  return { host: host.trim(), port };
-}
-
-function normalizeNoProxy(value: string | undefined): string {
-  return String(value || "")
-    .split(/[;,]/g)
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .join(",");
-}
-
-function normalizeProxyHost(value: string | undefined): string {
-  return String(value || "")
-    .trim()
-    .replace(/^\[(::1)\]$/i, "$1")
-    .toLowerCase();
-}
-
-function isLoopbackProxyHost(value: string | undefined): boolean {
-  const host = normalizeProxyHost(value);
-  return (
-    host === "localhost" ||
-    host === "::1" ||
-    host === "0:0:0:0:0:0:0:1" ||
-    host === "127.0.0.1" ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-  );
-}
-
-function hasLoopbackProxyEndpoint(proxy: SystemProxyConfig): boolean {
-  return Boolean(
-    (proxy.httpPort && isLoopbackProxyHost(proxy.httpHost)) ||
-    (proxy.httpsPort && isLoopbackProxyHost(proxy.httpsHost)) ||
-    (proxy.socksPort && isLoopbackProxyHost(proxy.socksHost)),
-  );
-}
-
-function endpointSignature(host?: string, port?: number): string {
-  const normalizedHost = normalizeProxyHost(host);
-  const normalizedPort =
-    typeof port === "number" && Number.isFinite(port) && port > 0
-      ? String(port)
-      : "";
-  return normalizedHost && normalizedPort
-    ? `${normalizedHost}:${normalizedPort}`
-    : "";
-}
-
-export function getSystemProxySignature(proxy: SystemProxyConfig): string {
-  return [
-    `http=${endpointSignature(proxy.httpHost, proxy.httpPort)}`,
-    `https=${endpointSignature(proxy.httpsHost, proxy.httpsPort)}`,
-    `socks=${endpointSignature(proxy.socksHost, proxy.socksPort)}`,
-    `socksVersion=${proxy.socksHost && proxy.socksPort ? proxy.socksVersion || 5 : ""}`,
-    `noProxy=${normalizeNoProxy(proxy.noProxy)}`,
-  ].join(";");
-}
-
-export function parseProxyUrl(value: string): SystemProxyConfig | null {
-  const raw = String(value || "").trim();
-  if (!raw) return null;
-  try {
-    const url = new URL(raw.includes("://") ? raw : `http://${raw}`);
-    const protocol = url.protocol.replace(/:$/, "").toLowerCase();
-    const host = url.hostname.trim();
-    const defaultPort = protocol.startsWith("socks")
-      ? 1080
-      : protocol === "https"
-        ? 443
-        : 80;
-    const port = Number(url.port || defaultPort);
-    if (!host || !Number.isInteger(port) || port <= 0) return null;
-    const envUrl = raw;
-    if (protocol.startsWith("socks")) {
-      return {
-        socksHost: host,
-        socksPort: port,
-        socksVersion: protocol === "socks4" ? 4 : 5,
-        envUrl,
-      };
-    }
-    return {
-      httpHost: host,
-      httpPort: port,
-      httpsHost: host,
-      httpsPort: port,
-      envUrl,
-    };
-  } catch {
-    const parsed = parseHostPort(raw);
-    if (!parsed) return null;
-    return {
-      httpHost: parsed.host,
-      httpPort: parsed.port,
-      httpsHost: parsed.host,
-      httpsPort: parsed.port,
-      envUrl: `http://${parsed.host}:${parsed.port}`,
-    };
-  }
-}
-
-/**
- * True when Zotero is still on the manual proxy this plugin applied but the
- * system no longer has one, so the manual setting should be released.
- */
-export function shouldReleaseManagedProxy(params: {
-  currentType: number;
-  currentSignature: string;
-  autoApplied: boolean;
-  lastSignature: string;
-}): boolean {
-  return (
-    params.autoApplied &&
-    params.currentType === 1 &&
-    Boolean(params.lastSignature) &&
-    params.currentSignature === params.lastSignature
-  );
-}
-
-export function decideSystemProxySync(params: {
-  currentType: number;
-  currentSignature: string;
-  systemSignature: string;
-  autoApplied: boolean;
-  lastSignature: string;
-  currentLoopback: boolean;
-  systemLoopback: boolean;
-  forceRefresh?: boolean;
-}): ProxySyncDecision {
-  if (params.currentType === 0 || params.currentType === 5) return "apply";
-  if (params.currentType !== 1) return "skip-non-manual";
-
-  if (params.autoApplied) {
-    return !params.lastSignature ||
-      params.currentSignature === params.lastSignature
-      ? "update-managed"
-      : "skip-user-managed";
-  }
-
-  if (params.currentSignature === params.systemSignature) {
-    return "adopt-legacy-matching";
-  }
-
-  if (params.forceRefresh && params.currentLoopback && params.systemLoopback) {
-    return "adopt-legacy-loopback";
-  }
-
-  return "skip-user-managed";
-}
-
-function getZoteroProxySnapshot(prefSvc: any): ZoteroProxySnapshot {
-  const getInt = (key: string, fallback = 0): number => {
-    try {
-      return prefSvc.getIntPref(key, fallback);
-    } catch {
-      return fallback;
-    }
-  };
-  const getChar = (key: string): string => {
-    try {
-      return String(prefSvc.getCharPref(key) || "").trim();
-    } catch {
-      return "";
-    }
-  };
-  return {
-    type: getInt("network.proxy.type", 0),
-    httpHost: getChar("network.proxy.http") || undefined,
-    httpPort: getInt("network.proxy.http_port", 0) || undefined,
-    httpsHost: getChar("network.proxy.ssl") || undefined,
-    httpsPort: getInt("network.proxy.ssl_port", 0) || undefined,
-    socksHost: getChar("network.proxy.socks") || undefined,
-    socksPort: getInt("network.proxy.socks_port", 0) || undefined,
-    socksVersion: (getInt("network.proxy.socks_version", 5) === 4 ? 4 : 5) as
-      4 | 5,
-    noProxy: getChar("network.proxy.no_proxies_on") || undefined,
-  };
-}
-
-function getPluginBooleanPref(key: string): boolean {
-  try {
-    return String(Zotero.Prefs.get(key, true) || "") === "true";
-  } catch {
-    return false;
-  }
-}
-
-function getPluginStringPref(key: string): string {
-  try {
-    return String(Zotero.Prefs.get(key, true) || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-function setPluginStringPref(key: string, value: string): void {
-  try {
-    Zotero.Prefs.set(key, value, true);
-  } catch {
-    /* ignore */
-  }
-}
-
-function getProxyEnvUrl(proxy: SystemProxyConfig): string {
-  if (proxy.envUrl) return proxy.envUrl;
-  if (proxy.httpsHost && proxy.httpsPort) {
-    return `http://${proxy.httpsHost}:${proxy.httpsPort}`;
-  }
-  if (proxy.httpHost && proxy.httpPort) {
-    return `http://${proxy.httpHost}:${proxy.httpPort}`;
-  }
-  if (proxy.socksHost && proxy.socksPort) {
-    return `socks${proxy.socksVersion || 5}://${proxy.socksHost}:${proxy.socksPort}`;
-  }
-  return "";
-}
-
-function rememberAppliedProxy(signature: string, mode: string): void {
-  setPluginStringPref(PROXY_AUTO_APPLIED_PREF, "true");
-  setPluginStringPref(PROXY_LAST_SIGNATURE_PREF, signature);
-  setPluginStringPref(PROXY_LAST_MODE_PREF, mode);
-}
-
-/**
- * The system proxy is gone (e.g. the proxy app was quit). If Zotero is still
- * pinned to the manual proxy we applied, hand control back to "use system
- * proxy settings"; otherwise all Zotero networking keeps hitting a dead port.
- * A proxy the user configured or edited themselves is never touched.
- */
-function releaseManagedProxyFromZotero(prefSvc: any): boolean {
-  try {
-    const current = getZoteroProxySnapshot(prefSvc);
-    if (
-      !shouldReleaseManagedProxy({
-        currentType: current.type,
-        currentSignature: getSystemProxySignature(current),
-        autoApplied: getPluginBooleanPref(PROXY_AUTO_APPLIED_PREF),
-        lastSignature: getPluginStringPref(PROXY_LAST_SIGNATURE_PREF),
-      })
-    ) {
-      return false;
-    }
-    prefSvc.setIntPref("network.proxy.type", 5);
-    setPluginStringPref(PROXY_AUTO_APPLIED_PREF, "false");
-    setPluginStringPref(PROXY_LAST_SIGNATURE_PREF, "");
-    setPluginStringPref(PROXY_LAST_MODE_PREF, "");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function applySystemProxyToZotero(
-  proxy: SystemProxyConfig,
-  options?: { forceRefresh?: boolean },
-): boolean {
-  if (!hasUsableSystemProxy(proxy)) return false;
-  try {
-    const prefSvc = Cc["@mozilla.org/preferences-service;1"]?.getService(
-      Ci.nsIPrefBranch,
-    );
-    if (!prefSvc) return false;
-
-    const httpHost = proxy.httpHost || proxy.httpsHost || "";
-    const httpPort = proxy.httpPort || proxy.httpsPort || 0;
-    const httpsHost = proxy.httpsHost || proxy.httpHost || "";
-    const httpsPort = proxy.httpsPort || proxy.httpPort || 0;
-    const noProxy = proxy.noProxy || "localhost, 127.0.0.1, ::1";
-    const appliedProxy: SystemProxyConfig = {
-      httpHost: httpHost || undefined,
-      httpPort: httpPort || undefined,
-      httpsHost: httpsHost || undefined,
-      httpsPort: httpsPort || undefined,
-      socksHost:
-        proxy.socksHost && proxy.socksPort ? proxy.socksHost : undefined,
-      socksPort:
-        proxy.socksHost && proxy.socksPort ? proxy.socksPort : undefined,
-      socksVersion: proxy.socksVersion || 5,
-      noProxy,
-    };
-    const systemSignature = getSystemProxySignature(appliedProxy);
-    const current = getZoteroProxySnapshot(prefSvc);
-    const currentSignature = getSystemProxySignature(current);
-    const decision = decideSystemProxySync({
-      currentType: current.type,
-      currentSignature,
-      systemSignature,
-      autoApplied: getPluginBooleanPref(PROXY_AUTO_APPLIED_PREF),
-      lastSignature: getPluginStringPref(PROXY_LAST_SIGNATURE_PREF),
-      currentLoopback: hasLoopbackProxyEndpoint(current),
-      systemLoopback: hasLoopbackProxyEndpoint(appliedProxy),
-      forceRefresh: options?.forceRefresh,
-    });
-
-    if (decision === "skip-user-managed" || decision === "skip-non-manual") {
-      ztoolkit?.log?.(
-        `AIdea: Skipped Zotero proxy sync (${decision}); leaving user-managed proxy unchanged`,
-      );
-      return false;
-    }
-
-    const proxyEnvUrl = getProxyEnvUrl(proxy);
-    if (proxyEnvUrl) setProxyEnv(proxyEnvUrl, proxy.noProxy);
-
-    prefSvc.setIntPref("network.proxy.type", 1);
-    prefSvc.setCharPref("network.proxy.no_proxies_on", noProxy);
-
-    prefSvc.setCharPref("network.proxy.http", httpHost);
-    prefSvc.setIntPref("network.proxy.http_port", httpPort);
-    prefSvc.setCharPref("network.proxy.ssl", httpsHost);
-    prefSvc.setIntPref("network.proxy.ssl_port", httpsPort);
-
-    if (proxy.socksHost && proxy.socksPort) {
-      prefSvc.setCharPref("network.proxy.socks", proxy.socksHost);
-      prefSvc.setIntPref("network.proxy.socks_port", proxy.socksPort);
-      prefSvc.setIntPref(
-        "network.proxy.socks_version",
-        proxy.socksVersion || 5,
-      );
-      prefSvc.setBoolPref("network.proxy.socks_remote_dns", true);
-    } else {
-      prefSvc.setCharPref("network.proxy.socks", "");
-      prefSvc.setIntPref("network.proxy.socks_port", 0);
-    }
-
-    rememberAppliedProxy(systemSignature, "manual");
-    ztoolkit?.log?.(
-      `AIdea: Applied system proxy to Zotero (${decision}): ${systemSignature}`,
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function parseMacSystemProxy(raw: string): SystemProxyConfig | null {
-  const getValue = (key: string): string => {
-    const match = String(raw || "").match(
-      new RegExp(`^\\s*${key}\\s*:\\s*(.+?)\\s*$`, "m"),
-    );
-    return match ? match[1].trim() : "";
-  };
-  const isEnabled = (key: string) => getValue(key) === "1";
-  const getPort = (key: string): number | undefined => {
-    const value = Number(getValue(key));
-    return Number.isInteger(value) && value > 0 ? value : undefined;
-  };
-
-  const cfg: SystemProxyConfig = {};
-  if (isEnabled("HTTPEnable")) {
-    cfg.httpHost = getValue("HTTPProxy") || undefined;
-    cfg.httpPort = getPort("HTTPPort");
-  }
-  if (isEnabled("HTTPSEnable")) {
-    cfg.httpsHost = getValue("HTTPSProxy") || undefined;
-    cfg.httpsPort = getPort("HTTPSPort");
-  }
-  if (isEnabled("SOCKSEnable")) {
-    cfg.socksHost = getValue("SOCKSProxy") || undefined;
-    cfg.socksPort = getPort("SOCKSPort");
-    cfg.socksVersion = 5;
-  }
-  const exceptionsMatch = String(raw || "").match(
-    /^\s*ExceptionsList\s*:\s*<array>\s*{([\s\S]*?)^\s*}/m,
-  );
-  if (exceptionsMatch) {
-    const exceptions = exceptionsMatch[1]
-      .split(/\r?\n/g)
-      .map((line) => line.match(/^\s*\d+\s*:\s*(.+?)\s*$/)?.[1]?.trim() || "")
-      .filter(Boolean);
-    if (exceptions.length) {
-      cfg.noProxy = exceptions.join(", ");
-    }
-  }
-
-  return hasUsableSystemProxy(cfg) ? cfg : null;
-}
-
-async function readMacSystemProxyConfig(): Promise<SystemProxyConfig | null> {
-  try {
-    const result = await runShellCommand("scutil --proxy", {
-      hidden: true,
-      timeoutMs: PROBE_TIMEOUT_MS,
-    });
-    if (result.code !== 0) return null;
-    return parseMacSystemProxy([result.stdout, result.stderr].join("\n"));
-  } catch {
-    return null;
-  }
-}
-
-function readWindowsSystemProxyConfig(): SystemProxyConfig | null {
-  const regKey = Cc["@mozilla.org/windows-registry-key;1"]?.createInstance(
-    Ci.nsIWindowsRegKey,
-  );
-  if (!regKey) return null;
-
-  try {
-    regKey.open(
-      regKey.ROOT_KEY_CURRENT_USER,
-      "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-      regKey.ACCESS_READ,
-    );
-    let proxyServer = "";
-    let bypass = "";
-    try {
-      const enabled = regKey.readIntValue("ProxyEnable");
-      if (!enabled) return null;
-      proxyServer = regKey.readStringValue("ProxyServer").trim();
-      try {
-        bypass = regKey.readStringValue("ProxyOverride").trim();
-      } catch {
-        bypass = "";
-      }
-    } finally {
-      regKey.close();
-    }
-
-    if (!proxyServer) return null;
-
-    const cfg: SystemProxyConfig = {};
-    if (proxyServer.includes("=")) {
-      for (const part of proxyServer.split(";")) {
-        const [proto, hostPort] = part.split("=");
-        const parsed = parseHostPort(hostPort || "");
-        if (!proto || !parsed) continue;
-        const normalized = proto.trim().toLowerCase();
-        if (normalized === "http") {
-          cfg.httpHost = parsed.host;
-          cfg.httpPort = parsed.port;
-        } else if (normalized === "https") {
-          cfg.httpsHost = parsed.host;
-          cfg.httpsPort = parsed.port;
-        } else if (normalized === "socks") {
-          cfg.socksHost = parsed.host;
-          cfg.socksPort = parsed.port;
-          cfg.socksVersion = 5;
-        }
-      }
-    } else {
-      const parsed = parseHostPort(proxyServer);
-      if (!parsed) return null;
-      cfg.httpHost = parsed.host;
-      cfg.httpPort = parsed.port;
-      cfg.httpsHost = parsed.host;
-      cfg.httpsPort = parsed.port;
-    }
-
-    if (bypass) {
-      cfg.noProxy = bypass
-        .split(";")
-        .map((s: string) => s.trim())
-        .filter(Boolean)
-        .join(", ");
-    }
-
-    return hasUsableSystemProxy(cfg) ? cfg : null;
-  } catch {
-    return null;
-  }
-}
-
-async function readLinuxSystemProxyConfig(): Promise<SystemProxyConfig | null> {
-  const proxyUrl =
-    getEnv("HTTPS_PROXY") ||
-    getEnv("https_proxy") ||
-    getEnv("HTTP_PROXY") ||
-    getEnv("http_proxy") ||
-    getEnv("ALL_PROXY") ||
-    getEnv("all_proxy");
-  const proxy = parseProxyUrl(proxyUrl);
-  if (!proxy) return null;
-  const noProxy = getEnv("NO_PROXY") || getEnv("no_proxy");
-  if (noProxy) proxy.noProxy = normalizeNoProxy(noProxy);
-  return hasUsableSystemProxy(proxy) ? proxy : null;
-}
-
-async function readSystemProxyConfig(): Promise<SystemProxyConfig | null> {
-  const platform = currentPlatform();
-  if (platform === "macos") return readMacSystemProxyConfig();
-  if (platform === "windows") return readWindowsSystemProxyConfig();
-  if (platform === "linux") return readLinuxSystemProxyConfig();
-  return null;
-}
-
-/**
- * Detect the OS system proxy and ensure Zotero's Gecko engine uses it.
- * On Windows this reads Internet Settings from the registry; on macOS this
- * reads `scutil --proxy`. Linux and missing proxy settings are no-ops.
- *
- * Call this during plugin initialization or before any fetch() to chatgpt.com.
- */
-export async function ensureZoteroProxyFromSystem(options?: {
-  forceRefresh?: boolean;
-}): Promise<void> {
-  try {
-    const prefSvc = Cc["@mozilla.org/preferences-service;1"]?.getService(
-      Ci.nsIPrefBranch,
-    );
-    if (!prefSvc) return;
-
-    const proxy = await readSystemProxyConfig();
-    const proxyEnvUrl = proxy ? getProxyEnvUrl(proxy) : "";
-    if (proxy && proxyEnvUrl) {
-      setProxyEnv(proxyEnvUrl, proxy.noProxy);
-      ztoolkit?.log?.(
-        `AIdea: Detected ${currentPlatform()} system proxy: ${getSystemProxySignature(proxy)}`,
-      );
-    }
-    if (proxy && applySystemProxyToZotero(proxy, options)) {
-      ztoolkit?.log?.(
-        `AIdea: Applied ${currentPlatform()} system proxy to Zotero`,
-      );
-    }
-    if (!proxy) clearManagedProxyEnv();
-    if (!proxy && releaseManagedProxyFromZotero(prefSvc)) {
-      ztoolkit?.log?.(
-        "AIdea: System proxy is gone; released the managed Zotero proxy",
-      );
-    }
-  } catch {
-    // silently ignore any errors
-  }
-}
-
 function homeDir(): string {
   return getEnv("USERPROFILE") || getEnv("HOME") || "";
 }
@@ -1139,30 +530,34 @@ function dedupePathEntries(
   return out;
 }
 
-function setProcessEnv(name: string, value: string): boolean {
-  try {
-    const env = Cc["@mozilla.org/process/environment;1"].getService(
-      Ci.nsIEnvironment,
-    ) as {
-      set?: (k: string, v: string) => void;
-    };
-    if (typeof env.set !== "function") return false;
-    env.set(name, value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+let cliSearchPath: string[] = [];
 function prependProcessPathEntries(entries: string[]): string[] {
   const platform = currentPlatform();
-  const separator = platform === "windows" ? ";" : ":";
-  const currentEntries = splitPathEntries(getEnv("PATH"), platform);
-  const merged = dedupePathEntries([...entries, ...currentEntries], platform);
-  if (merged.join(separator) !== currentEntries.join(separator)) {
-    setProcessEnv("PATH", merged.join(separator));
-  }
-  return merged;
+  cliSearchPath = dedupePathEntries([...entries, ...cliSearchPath], platform);
+  return cliSearchPath;
+}
+
+async function runCliCommand(
+  command: string,
+  options: Parameters<typeof runShellCommand>[1],
+) {
+  const windows = currentPlatform() === "windows";
+  const env = await childProxyEnvironment();
+  if (cliSearchPath.length)
+    env.PATH = dedupePathEntries(
+      [
+        ...cliSearchPath,
+        ...splitPathEntries(getEnv("PATH"), currentPlatform()),
+      ],
+      currentPlatform(),
+    ).join(windows ? ";" : ":");
+  const prefix = Object.entries(env)
+    .map(
+      ([key, value]) =>
+        `${windows ? "$env:" : "export "}${key}=${escapeShellArg(value)}; `,
+    )
+    .join("");
+  return runShellCommand(prefix + command, options);
 }
 
 function getCommonExecutableDirs(platform: SupportedPlatform): string[] {
@@ -1249,6 +644,7 @@ function resolveExecutablePath(
   const searchDirs = dedupePathEntries(
     [
       ...extraDirs,
+      ...cliSearchPath,
       ...splitPathEntries(getEnv("PATH"), platform),
       ...getCommonExecutableDirs(platform),
     ],
@@ -1386,7 +782,7 @@ async function runExecutableCommand(
   stderr: string;
   output: string;
 }> {
-  const result = await runShellCommand(
+  const result = await runCliCommand(
     buildExecutableCommand(executablePath, args),
     { hidden: true, timeoutMs },
   );
@@ -1415,7 +811,7 @@ async function tryInstallCodexStandalone(
   const installStep = "Install Codex CLI (standalone)";
   const command = getCodexStandaloneInstallCommand(platform);
   report?.({ phase: "start", step: installStep });
-  const result = await runShellCommand(command, {
+  const result = await runCliCommand(command, {
     hidden: true,
     timeoutMs: INSTALL_TIMEOUT_MS,
   });
@@ -1584,7 +980,7 @@ async function refreshCodexOAuthCredentialViaCli(): Promise<OAuthCredential | nu
     );
     if (!cliPath) return null;
     try {
-      const result = await runShellCommand(
+      const result = await runCliCommand(
         buildExecutableCommand(cliPath, ["login", "status"]),
         { hidden: true, timeoutMs: PROBE_TIMEOUT_MS },
       );
@@ -2330,7 +1726,6 @@ export async function fetchAvailableModels(
 export async function fetchAvailableModelsDetailed(
   provider: OAuthProviderId,
 ): Promise<ModelListResult> {
-  await ensureZoteroProxyFromSystem({ forceRefresh: true });
   try {
     if (provider === "github-copilot")
       return await fetchCopilotAvailableModels();
@@ -2515,7 +1910,6 @@ async function loginCopilotDeviceCode(): Promise<{
       throw new Error("Copilot login cancelled or superseded");
   };
   try {
-    await ensureZoteroProxyFromSystem({ forceRefresh: true });
     checkCurrent();
     const dcBody = new URLSearchParams({
       client_id: COPILOT_GITHUB_CLIENT_ID,
@@ -2673,7 +2067,6 @@ export function runProviderOAuthLogin(
 async function runProviderOAuthLoginOnce(
   provider: OAuthProviderId,
 ): Promise<{ ok: boolean; message: string }> {
-  await ensureZoteroProxyFromSystem({ forceRefresh: true });
   // Codex uses external CLI tool (hidden mode)
   const spec = getProviderCliSpec(provider);
   if (!spec) {
@@ -2694,7 +2087,7 @@ async function runProviderOAuthLoginOnce(
   try {
     const command = buildExecutableCommand(cliPath, ["login"]);
     // Bounded: a browser authorization the user abandoned never calls back.
-    const result = await runShellCommand(command, {
+    const result = await runCliCommand(command, {
       hidden: true,
       timeoutMs: LOGIN_TIMEOUT_MS,
     });
@@ -2806,7 +2199,6 @@ async function autoConfigureEnvironmentOnce(
     output: platform,
   });
   append("Detected platform", platform);
-  await ensureZoteroProxyFromSystem({ forceRefresh: true });
 
   // Codex ships a standalone installer; no provider needs Node.js or npm.
   if (targetProviders.includes("openai-codex")) {
@@ -3262,21 +2654,93 @@ function extractOAuthOutputText(value: unknown): string {
   return parts.join("");
 }
 
+/** Gecko can return either a readable stream or a buffered string. A few
+ * compatible APIs also ignore stream:true and return an ordinary JSON body.
+ * Keep both transports on the same completion and error path. */
+async function readOAuthReply(
+  body: ReadableStream<Uint8Array> | string,
+  completion: ReturnType<typeof trackStreamCompletion>,
+  handle: (event: any, whole: boolean) => void,
+) {
+  let json = "";
+  let sawData = false;
+  function line(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("data:")) {
+      if (!sawData && (json || trimmed.startsWith("{"))) json += value + "\n";
+      return;
+    }
+    sawData = true;
+    json = "";
+    const raw = trimmed.slice(5).trim();
+    if (!raw) return;
+    if (raw === "[DONE]") return completion.done();
+    let event;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      completion.malformed();
+      return;
+    }
+    if (!event || typeof event !== "object" || Array.isArray(event)) {
+      completion.malformed();
+      return;
+    }
+    completion.observe(event);
+    handle(event, false);
+  }
+  if (typeof body === "string") {
+    for (const text of body.split("\n")) line(text);
+  } else {
+    const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (buffer + decoder.decode(value, { stream: true })).split(
+          "\n",
+        );
+        buffer = lines.pop() || "";
+        for (const text of lines) line(text);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) line(buffer);
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  if (!sawData) {
+    if (!json) throw new Error("Missing OAuth response");
+    let parsed;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      throw new Error("Invalid OAuth response");
+    }
+    completion.observe(parsed, true);
+    handle(parsed, true);
+  }
+}
+
 /**
  * Parse a streaming SSE response from the Codex backend incrementally.
  * Calls `onDelta` for each `response.output_text.delta` event as it arrives.
  */
 async function parseCodexSSEStream(
-  body: ReadableStream<Uint8Array>,
+  body: ReadableStream<Uint8Array> | string,
   onDelta?: (delta: string) => void,
   options?: {
+    onStreamIssue?: StreamReporter;
     onWebSearchStatus?: (status: "searching") => void;
     onWebCitation?: (citation: NativeWebCitation) => void;
   },
 ): Promise<string> {
-  const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
+  const completion = trackStreamCompletion(options?.onStreamIssue);
   let fullText = "";
   const emittedImageMarkdown = new Set<string>();
   const seenCitationUrls = new Set<string>();
@@ -3326,17 +2790,9 @@ async function parseCodexSSEStream(
     return "";
   };
 
-  const handleLine = (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) return;
-    const data = trimmed.slice(5).trim();
-    if (!data || data === "[DONE]") return;
-
-    let event: any;
-    try {
-      event = JSON.parse(data);
-    } catch {
-      return;
+  await readOAuthReply(body, completion, (event, whole) => {
+    if (whole && !event?.type && !event?.error) {
+      event = { type: "response.completed", response: event };
     }
     const errMsg = extractSseError(event);
     if (errMsg) {
@@ -3404,137 +2860,8 @@ async function parseCodexSSEStream(
         }
       }
     }
-  };
-
-  let failed = false;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) handleLine(line);
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) handleLine(buffer);
-  } catch (err) {
-    failed = true;
-    throw err;
-  } finally {
-    if (failed) await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-
-  return fullText;
-}
-
-function parseCodexSSERaw(
-  raw: string,
-  onDelta?: (delta: string) => void,
-  options?: {
-    onWebSearchStatus?: (status: "searching") => void;
-    onWebCitation?: (citation: NativeWebCitation) => void;
-  },
-): string {
-  let fullText = "";
-  const emittedImageMarkdown = new Set<string>();
-  const seenCitationUrls = new Set<string>();
-  const emitCitations = (node: unknown) => {
-    if (!options?.onWebCitation) return;
-    const found = extractUrlCitationsFromResponsesNode(
-      node,
-      [],
-      seenCitationUrls,
-    );
-    for (const citation of found) {
-      options.onWebCitation(citation);
-    }
-  };
-  const emitImageMarkdown = (value: unknown) => {
-    const markdown = extractOAuthOutputImageMarkdown(
-      value,
-      emittedImageMarkdown.size + 1,
-    );
-    if (!markdown || emittedImageMarkdown.has(markdown)) return;
-    emittedImageMarkdown.add(markdown);
-    const delta = fullText ? `\n\n${markdown}` : markdown;
-    fullText += delta;
-    onDelta?.(delta);
-  };
-
-  for (const line of raw.split("\n")) {
-    if (!line.trim().startsWith("data:")) continue;
-    const data = line.trim().slice(5).trim();
-    if (!data || data === "[DONE]") continue;
-    try {
-      const event = JSON.parse(data);
-      if (
-        (event.type === "response.output_item.added" &&
-          event.item?.type === "web_search_call") ||
-        (typeof event.type === "string" &&
-          event.type.startsWith("response.web_search_call."))
-      ) {
-        options?.onWebSearchStatus?.("searching");
-      }
-      if (event.type === "response.output_text.annotation.added") {
-        emitCitations(event);
-      }
-      if (
-        event.type === "response.output_text.delta" &&
-        typeof event.delta === "string"
-      ) {
-        fullText += event.delta;
-        onDelta?.(event.delta);
-      }
-      if (event.type === "response.completed" && !fullText) {
-        const completedText = extractOAuthOutputText(event.response);
-        if (completedText) {
-          fullText = completedText;
-          onDelta?.(fullText);
-        }
-      }
-      if (event.type === "response.output_item.done" && !fullText) {
-        const itemText = extractOAuthOutputText(event.item);
-        if (itemText) {
-          fullText = itemText;
-          onDelta?.(fullText);
-        }
-      }
-      if (
-        event.type === "response.output_item.done" ||
-        event.type === "response.completed"
-      ) {
-        emitCitations(event);
-        if (event.item) {
-          emitImageMarkdown(event.item);
-          const itemContent = Array.isArray(event.item.content)
-            ? event.item.content
-            : [];
-          for (const content of itemContent) {
-            emitImageMarkdown(content);
-          }
-        }
-        const responseOutput = Array.isArray(event.response?.output)
-          ? event.response.output
-          : [];
-        for (const output of responseOutput) {
-          emitImageMarkdown(output);
-          const outputContent = Array.isArray(output.content)
-            ? output.content
-            : [];
-          for (const content of outputContent) {
-            emitImageMarkdown(content);
-          }
-        }
-      }
-    } catch {
-      /* skip */
-    }
-  }
-  return fullText;
+  });
+  return completion.finish(fullText);
 }
 
 /**
@@ -3544,21 +2871,12 @@ function parseCodexSSERaw(
 async function parseOpenAICompatSSEStream(
   body: ReadableStream<Uint8Array> | string,
   onDelta?: (delta: string) => void,
+  onStreamIssue?: StreamReporter,
 ): Promise<string> {
+  const completion = trackStreamCompletion(onStreamIssue);
   let fullText = "";
 
-  const handleLine = (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) return;
-    const data = trimmed.slice(5).trim();
-    if (!data || data === "[DONE]") return;
-
-    let parsed: any;
-    try {
-      parsed = JSON.parse(data);
-    } catch {
-      return;
-    }
+  await readOAuthReply(body, completion, (parsed, whole) => {
     if (parsed?.error) {
       const msg =
         typeof parsed.error === "string"
@@ -3567,66 +2885,14 @@ async function parseOpenAICompatSSEStream(
       if (!fullText) throw new Error(msg);
       return;
     }
-    const delta = parsed?.choices?.[0]?.delta?.content;
-    if (typeof delta === "string" && delta) {
-      fullText += delta;
-      onDelta?.(delta);
+    const choice = parsed?.choices?.[0];
+    const text = whole ? choice?.message?.content : choice?.delta?.content;
+    if (typeof text === "string" && text) {
+      fullText += text;
+      onDelta?.(text);
     }
-  };
-
-  if (typeof body === "string") {
-    const trimmed = body.trim();
-    if (trimmed.startsWith("{")) {
-      try {
-        const data = JSON.parse(trimmed) as any;
-        if (data?.error) {
-          throw new Error(
-            typeof data.error === "string"
-              ? data.error
-              : String(data.error.message || "OAuth error"),
-          );
-        }
-        const text =
-          typeof data?.choices?.[0]?.message?.content === "string"
-            ? data.choices[0].message.content
-            : "";
-        if (text) onDelta?.(text);
-        return text;
-      } catch (err) {
-        if (!(err instanceof SyntaxError)) throw err;
-      }
-    }
-    for (const line of body.split("\n")) handleLine(line);
-    return fullText;
-  }
-
-  const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let failed = false;
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) handleLine(line);
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) handleLine(buffer);
-  } catch (err) {
-    failed = true;
-    throw err;
-  } finally {
-    if (failed) await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-
-  return fullText;
+  });
+  return completion.finish(fullText);
 }
 
 /**
@@ -3700,21 +2966,12 @@ function buildAnthropicMessagesInput(params: {
 async function parseAnthropicSSEStream(
   body: ReadableStream<Uint8Array> | string,
   onDelta?: (delta: string) => void,
+  onStreamIssue?: StreamReporter,
 ): Promise<string> {
+  const completion = trackStreamCompletion(onStreamIssue);
   let fullText = "";
 
-  const handleLine = (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) return;
-    const data = trimmed.slice(5).trim();
-    if (!data || data === "[DONE]") return;
-
-    let event: any;
-    try {
-      event = JSON.parse(data);
-    } catch {
-      return;
-    }
+  await readOAuthReply(body, completion, (event, whole) => {
     if (event?.type === "error" || event?.error) {
       const msg =
         typeof event.error === "string"
@@ -3725,7 +2982,14 @@ async function parseAnthropicSSEStream(
       if (!fullText) throw new Error(msg);
       return;
     }
-    if (
+    if (whole) {
+      for (const block of Array.isArray(event.content) ? event.content : []) {
+        if (typeof block?.text === "string" && block.text) {
+          fullText += block.text;
+          onDelta?.(block.text);
+        }
+      }
+    } else if (
       event.type === "content_block_delta" &&
       event.delta?.type === "text_delta"
     ) {
@@ -3735,61 +2999,8 @@ async function parseAnthropicSSEStream(
         onDelta?.(text);
       }
     }
-  };
-
-  if (typeof body === "string") {
-    const trimmed = body.trim();
-    if (trimmed.startsWith("{")) {
-      try {
-        const data = JSON.parse(trimmed) as any;
-        if (data?.type === "error" || data?.error) {
-          throw new Error(
-            typeof data.error === "string"
-              ? data.error
-              : String(data.error?.message || "Anthropic error"),
-          );
-        }
-        const text =
-          typeof data?.content?.[0]?.text === "string"
-            ? data.content[0].text
-            : "";
-        if (text) onDelta?.(text);
-        return text;
-      } catch (err) {
-        if (!(err instanceof SyntaxError)) throw err;
-      }
-    }
-    for (const line of body.split("\n")) handleLine(line);
-    return fullText;
-  }
-
-  const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-  let failed = false;
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) handleLine(line);
-    }
-    buffer += decoder.decode();
-    if (buffer.trim()) handleLine(buffer);
-  } catch (err) {
-    failed = true;
-    throw err;
-  } finally {
-    if (failed) await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-
-  return fullText;
+  });
+  return completion.finish(fullText);
 }
 
 export async function chatWithProviderOAuth(params: {
@@ -3811,6 +3022,7 @@ export async function chatWithProviderOAuth(params: {
   onWebSearchStatus?: (status: "searching") => void;
   onWebCitation?: (citation: NativeWebCitation) => void;
   onDelta?: (delta: string) => void;
+  onStreamIssue?: StreamReporter;
 }): Promise<string> {
   const cred = await readProviderOAuthCredential(params.provider);
   if (!cred?.accessToken) {
@@ -3937,6 +3149,7 @@ export async function chatWithProviderOAuth(params: {
     }
     const streamOpts = {
       onWebSearchStatus: params.onWebSearchStatus,
+      onStreamIssue: params.onStreamIssue,
       onWebCitation: params.onWebCitation,
     };
     // Stream SSE �?read body incrementally, call onDelta per chunk
@@ -3946,7 +3159,7 @@ export async function chatWithProviderOAuth(params: {
     // Fallback: if body is not a ReadableStream (some Gecko builds),
     // download the full text and parse SSE lines.
     const raw = await res.text();
-    return parseCodexSSERaw(raw, params.onDelta, streamOpts);
+    return parseCodexSSEStream(raw, params.onDelta, streamOpts);
   }
 
   // ---------- GitHub Copilot (via token exchange) ----------
@@ -4012,9 +3225,17 @@ export async function chatWithProviderOAuth(params: {
         signal: params.signal,
       });
       if (res.body) {
-        return parseAnthropicSSEStream(res.body, params.onDelta);
+        return parseAnthropicSSEStream(
+          res.body,
+          params.onDelta,
+          params.onStreamIssue,
+        );
       }
-      return parseAnthropicSSEStream(await res.text(), params.onDelta);
+      return parseAnthropicSSEStream(
+        await res.text(),
+        params.onDelta,
+        params.onStreamIssue,
+      );
     }
 
     // ---- GPT / o-series / Gemini / Grok / other models → OpenAI Responses API ----
@@ -4060,9 +3281,17 @@ export async function chatWithProviderOAuth(params: {
         signal: params.signal,
       });
       if (res.body) {
-        return parseOpenAICompatSSEStream(res.body, params.onDelta);
+        return parseOpenAICompatSSEStream(
+          res.body,
+          params.onDelta,
+          params.onStreamIssue,
+        );
       }
-      return parseOpenAICompatSSEStream(await res.text(), params.onDelta);
+      return parseOpenAICompatSSEStream(
+        await res.text(),
+        params.onDelta,
+        params.onStreamIssue,
+      );
     }
 
     const responsesInput = buildCopilotResponsesInput(params);
@@ -4105,6 +3334,7 @@ export async function chatWithProviderOAuth(params: {
     });
     const copilotStreamOpts = {
       onWebSearchStatus: params.onWebSearchStatus,
+      onStreamIssue: params.onStreamIssue,
       onWebCitation: params.onWebCitation,
     };
     // Reuse the Codex SSE parser — same response.output_text.delta event format
@@ -4114,7 +3344,7 @@ export async function chatWithProviderOAuth(params: {
     // Fallback: if body is not a ReadableStream (some Gecko builds),
     // download the full text and parse SSE lines.
     const raw = await res.text();
-    return parseCodexSSERaw(raw, params.onDelta, copilotStreamOpts);
+    return parseCodexSSEStream(raw, params.onDelta, copilotStreamOpts);
   }
 
   throw new Error(

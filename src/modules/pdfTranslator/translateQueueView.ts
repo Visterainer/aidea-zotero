@@ -8,7 +8,7 @@
  * -------------------------------------------------------------------------*/
 
 import { createElement } from "../../utils/domHelpers";
-import { getPanelI18n, getPanelLang } from "../contextPanel/i18n";
+import { getPanelLang } from "../contextPanel/i18n";
 import { batchCopy } from "./translationBatchStrings";
 import { mountTranslateBatchView } from "./translateBatchView";
 export { takeTabOverwrite } from "./translateBatchView";
@@ -130,7 +130,7 @@ export function queueRowActions(item: QueueItem): QueueRowAction[] {
       return item.filing ? [] : ["cancel"];
     case "queued":
     case "interrupted":
-      return ["first", "cancel"];
+      return item.pendingDelivery ? ["first"] : ["first", "cancel"];
     case "done":
       return item.resultItemIDs?.length ? ["open", "remove"] : ["remove"];
     case "failed":
@@ -171,7 +171,28 @@ function runAction(
   queue: TranslationQueue,
   action: QueueRowAction,
   item: QueueItem,
+  doc: Document,
 ): void {
+  const zh = getPanelLang().startsWith("zh");
+  if (action === "retry" && item.needsInspection) {
+    void queue.reinspect(
+      item.id,
+      (plan) =>
+        !!doc.defaultView?.confirm(
+          `${plan.pdfPath}\n${item.modelName} · ${plan.targetLang}\n${zh ? "重新检查后仅生成缺失的译文，保留现有文件。继续吗？" : "Generate missing outputs only and keep existing files?"}`,
+        ),
+    );
+    return;
+  }
+  if (action === "remove" && item.pendingDelivery) {
+    if (
+      doc.defaultView?.confirm(
+        `${zh ? "放弃补存记录？暂存文件保留在" : "Discard the delivery record? Files will remain in"}\n${item.pendingDelivery.dir}`,
+      )
+    )
+      queue.remove(item.id, true);
+    return;
+  }
   if (action === "cancel") queue.cancel(item.id);
   else if (action === "retry") queue.retry(item.id);
   else if (action === "remove") queue.remove(item.id);
@@ -183,7 +204,7 @@ function updateBar(bar: HTMLElement, item: QueueItem): void {
   const delivery = item.deliveryProgress;
   const progress =
     item.filing && delivery?.total
-      ? (100 * delivery.done) / delivery.total
+      ? Math.min(99, (100 * delivery.done) / delivery.total)
       : item.percent;
   bar.style.width = `${Math.max(0, Math.min(100, progress))}%`;
 }
@@ -196,7 +217,10 @@ function renderQueue(root: HTMLElement, queue: TranslationQueue): void {
   const { finished, total } = queueProgressCounts(state);
   const rowText: QueueRowText = {
     pdfMissing: getTranslateMenuCopy(getPanelLang()).noPdf,
-    withErrors: (count) => getPanelI18n().trLogCompletedWithErrors(count),
+    withErrors: (count) =>
+      getPanelLang().startsWith("zh")
+        ? `${count} 条警告或错误，请检查译文`
+        : `${count} warning(s) or error(s). Check the translation.`,
   };
   const key = queueStructureKey(state, getPanelLang());
   if (root.dataset.structure === key) {
@@ -253,7 +277,11 @@ function renderQueue(root: HTMLElement, queue: TranslationQueue): void {
     pause.addEventListener("click", () => queue.pause());
     headerActions.appendChild(pause);
   }
-  if (state.items.some((item) => item.status === "failed")) {
+  if (
+    state.items.some(
+      (item) => item.status === "failed" && !item.needsInspection,
+    )
+  ) {
     const retry = el(
       doc,
       "button",
@@ -266,8 +294,11 @@ function renderQueue(root: HTMLElement, queue: TranslationQueue): void {
     headerActions.appendChild(retry);
   }
   if (
-    state.items.some((item) =>
-      ["done", "failed", "cancelled", "skipped"].includes(item.status),
+    state.items.some(
+      (item) =>
+        ["done", "failed", "cancelled", "skipped"].includes(item.status) &&
+        !item.pendingDelivery &&
+        !item.retainedDir,
     )
   ) {
     const clear = el(
@@ -335,11 +366,33 @@ function renderQueue(root: HTMLElement, queue: TranslationQueue): void {
       status.title = item.retainedDir;
     }
     text.append(title, status);
+    const reveal = (path: string, label: string) => {
+      const button = el(doc, "button", "llm-tr-btn llm-tr-btn-small", label);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        try {
+          Zotero.File.pathToFile(path).reveal();
+        } catch (err) {
+          Zotero.logError(err);
+        }
+      });
+      text.appendChild(button);
+    };
+    if (item.retainedDir && !item.filing)
+      reveal(
+        item.retainedDir,
+        getPanelLang().startsWith("zh") ? "显示暂存文件" : "Show staged files",
+      );
     for (const path of item.savedFiles || []) {
       const saved = el(doc, "div", "llm-tr-queue-saved", path);
       saved.title = path;
       saved.dir = "auto";
       text.append(saved);
+      if (/\.glossary\.csv$/i.test(path))
+        reveal(
+          path,
+          getPanelLang().startsWith("zh") ? "显示术语表" : "Show glossary",
+        );
     }
     if (item.status === "running") {
       const bar = el(doc, "div", "llm-tr-queue-bar");
@@ -354,10 +407,20 @@ function renderQueue(root: HTMLElement, queue: TranslationQueue): void {
         doc,
         "button",
         "llm-tr-btn llm-tr-btn-small",
-        labels[action],
+        action === "retry" && item.needsInspection
+          ? getPanelLang().startsWith("zh")
+            ? "重新检查"
+            : "Recheck"
+          : action === "retry" && item.pendingDelivery
+            ? getPanelLang().startsWith("zh")
+              ? "补存"
+              : "Retry save"
+            : labels[action],
       );
       button.type = "button";
-      button.addEventListener("click", () => runAction(queue, action, item));
+      button.addEventListener("click", () =>
+        runAction(queue, action, item, doc),
+      );
       actions.appendChild(button);
     }
     row.append(text, actions);

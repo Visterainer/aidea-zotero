@@ -1,3 +1,4 @@
+import { positionParticleCanvas, resizeParticleCanvas } from "./particleCanvas";
 import { createElement } from "../../../utils/domHelpers";
 
 type Spark = {
@@ -89,6 +90,7 @@ export function mountChristmasProgress(root: HTMLElement, signal: AbortSignal) {
     draggable: false,
   });
   const canvas = createElement(doc, "canvas", "aidea-progress-stars");
+  positionParticleCanvas(canvas);
   rail.append(ribbon, gift);
   stage.append(rail, canvas);
   bar.prepend(stage);
@@ -240,10 +242,7 @@ export function mountChristmasProgress(root: HTMLElement, signal: AbortSignal) {
     railLeft = rail.offsetLeft;
     railWidth = rail.clientWidth;
     rtl = win.getComputedStyle(rail)?.direction === "rtl";
-    const scale = Math.min(win.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    ctx?.setTransform(scale, 0, 0, scale, 0, 0);
+    resizeParticleCanvas(canvas, ctx, width, height, win.devicePixelRatio);
     sync();
   });
   const visibility = new win.IntersectionObserver(

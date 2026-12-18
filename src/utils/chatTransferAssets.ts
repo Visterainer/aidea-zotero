@@ -9,7 +9,12 @@ import {
 } from "./chatTransferFormat";
 
 export const MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
-export const MAX_RESOURCE_BYTES = 32 * 1024 * 1024;
+export const MAX_RESOURCE_BYTES = 50 * 1024 * 1024;
+export function encodeChatArchive(archive: ChatArchive): Uint8Array {
+  const compact = JSON.stringify(archive);
+  parseChatArchive(compact); // Validate the very same bytes we will write.
+  return encoder.encode(compact);
+}
 export type ResourceBlobs = Map<string, Uint8Array>;
 export type ChatBundle = { archive: ChatArchive; blobs: ResourceBlobs };
 export function resourceIdentity(refs: TransferResource[]): string {
@@ -58,7 +63,7 @@ function dataBytes(url: string): { bytes: Uint8Array; mime: string } {
     );
   if (!match) throw new Error("Unsupported image data");
   if (match[2].length > MAX_RESOURCE_BYTES * 1.4)
-    throw new Error("Image exceeds 32 MiB");
+    throw new Error("Image exceeds 50 MiB");
   const binary = atob(match[2]);
   return {
     bytes: Uint8Array.from(binary, (ch) => ch.charCodeAt(0)),
@@ -92,8 +97,8 @@ export async function collectMessageResources(
     try {
       if (path && (await IOUtils.exists(path))) {
         if ((await IOUtils.stat(path)).size! > MAX_RESOURCE_BYTES)
-          throw new Error("Resource exceeds 32 MiB");
-        bytes = await IOUtils.read(path);
+          throw new Error("Resource exceeds 50 MiB");
+        bytes = await IOUtils.read(path, { maxBytes: MAX_RESOURCE_BYTES + 1 });
       } else if (data) {
         const image = dataBytes(data);
         bytes = image.bytes;
@@ -111,7 +116,7 @@ export async function collectMessageResources(
     }
     if (bytes.length > MAX_RESOURCE_BYTES)
       throw new Error(
-        "Resource exceeds 32 MiB / 附件超过 32 MiB，可选择仅导出文字",
+        "Resource exceeds 50 MiB / 附件超过 50 MiB，可选择仅导出文字",
       );
     const hash = await resourceHash(bytes);
     if (!blobs.has(hash)) {
@@ -187,7 +192,11 @@ export async function validateBundle(bundle: ChatBundle): Promise<void> {
     for (const m of c.messages) {
       const slots = new Set<string>();
       for (const r of m.resources || []) {
-        referencedBytes += r.size;
+        // Restoring repeated documents reuses the same blob. Inline images,
+        // screenshots and image attachments expand to data URLs for every use.
+        if (r.kind !== "attachment" || r.category === "image")
+          referencedBytes += Math.ceil(r.size / 3) * 4;
+        else if (!used.has(r.hash)) referencedBytes += r.size;
         if (referencedBytes > MAX_BUNDLE_BYTES)
           throw new Error("Restored resource size exceeds 128 MiB");
         if (slots.has(`${r.kind}:${r.index}`))
@@ -227,7 +236,7 @@ export async function readChatBundle(bytes: Uint8Array): Promise<ChatBundle> {
       blobs: new Map(),
     };
   let total = 0;
-  const names = new Set<string>();
+  const names = new Map<string, number>();
   const files = unzipSync(bytes, {
     filter: (file) => {
       if (
@@ -236,7 +245,13 @@ export async function readChatBundle(bytes: Uint8Array): Promise<ChatBundle> {
       )
         throw new Error("Invalid ZIP entry / 归档包含非法路径");
       if (names.has(file.name)) throw new Error("Duplicate ZIP entry");
-      names.add(file.name);
+      if (
+        !Number.isSafeInteger(file.originalSize) ||
+        file.originalSize < 0 ||
+        (file.compression === 0 && file.size !== file.originalSize)
+      )
+        throw new Error("Invalid ZIP entry size / 归档条目大小不符");
+      names.set(file.name, file.originalSize);
       total += file.originalSize;
       if (
         names.size > 100001 ||
@@ -250,6 +265,10 @@ export async function readChatBundle(bytes: Uint8Array): Promise<ChatBundle> {
       return true;
     },
   });
+  for (const [name, size] of names) {
+    if (files[name]?.byteLength !== size)
+      throw new Error("Truncated ZIP entry / 归档条目不完整");
+  }
   if (!files["chat.json"]) throw new Error("Missing chat.json");
   const archive = parseChatArchive(decoder.decode(files["chat.json"]));
   const blobs = new Map(
@@ -262,9 +281,11 @@ export async function readChatBundle(bytes: Uint8Array): Promise<ChatBundle> {
   return bundle;
 }
 
+type RestoredBlob = Awaited<ReturnType<typeof persistAttachmentBlob>>;
 export async function restoreMessageResources(
   message: TransferMessage,
   blobs: ResourceBlobs,
+  verified = new Map<string, RestoredBlob>(),
 ) {
   const screenshots: string[] = [];
   const attachments: Record<string, unknown>[] = [];
@@ -278,21 +299,14 @@ export async function restoreMessageResources(
     else if (ref.kind === "inline")
       inline.set(ref.index, `![image](${dataURL(bytes, ref.mimeType)})`);
     else {
-      const persisted = await persistAttachmentBlob(ref.name, bytes);
-      // An existing hash entry can outlive a damaged file. Verify the actual
-      // destination rather than treating mere existence as successful restore.
-      let valid = false;
-      try {
-        valid =
-          (await resourceHash(await IOUtils.read(persisted.storedPath))) ===
-          ref.hash;
-      } catch {
-        /* Rewrite an unreadable destination. */
+      let persisted = verified.get(ref.hash);
+      if (!persisted) {
+        persisted = await persistAttachmentBlob(ref.name, bytes);
+        // Both upload and restore verify the destination under the per-hash lock.
+        if (persisted.contentHash !== ref.hash)
+          throw new Error("Attachment SHA-256 mismatch");
+        verified.set(ref.hash, persisted);
       }
-      if (!valid)
-        await IOUtils.write(persisted.storedPath, bytes, {
-          tmpPath: `${persisted.storedPath}.tmp`,
-        });
       attachments.push({
         id: `${message.uuid}:${ref.index}`,
         name: ref.name,

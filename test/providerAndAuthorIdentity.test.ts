@@ -1,3 +1,10 @@
+import { getSelectedModelInfo } from "../src/modules/contextPanel/setupHandlers/controllers/modelSelectionController";
+import { getSelectedProfileForItem } from "../src/modules/contextPanel/prefHelpers";
+import { populateTranslateModelSelector } from "../src/modules/pdfTranslator/translateTabController";
+import {
+  selectedModelCache,
+  selectedModelProviderCache,
+} from "../src/modules/contextPanel/state";
 import { assert } from "chai";
 import { createAuthor } from "../src/modules/authorProfiles/utils";
 import { mergeAuthors } from "../src/modules/authorProfiles/resolver";
@@ -36,6 +43,158 @@ describe("explicit translation routes and author identity", function () {
 
     afterEach(function () {
       global.Zotero = saved;
+    });
+
+    for (const [id, model, endpoints, enabled, expected] of [
+      [
+        81001,
+        "shared",
+        {
+          zeta: [{ id: "shared", apiBase: "https://zeta.invalid/v1" }],
+          alpha: [{ id: "shared", apiBase: "https://alpha.invalid/v1" }],
+        },
+        { alpha: ["shared"], zeta: ["shared"] },
+        "https://alpha.invalid/v1",
+      ],
+      [
+        81002,
+        "gpt-4o",
+        {
+          "openai-codex": [{ id: "gpt-4o" }],
+          "github-copilot": [{ id: "gpt-4o" }],
+        },
+        { "openai-codex": [], "github-copilot": ["gpt-4o"] },
+        "oauth://github-copilot",
+      ],
+    ] as const) {
+      it("binds the first displayed model to " + expected, function () {
+        prefs.set("primaryConnectionMode", "oauth");
+        prefs.set("oauthModelListCache", JSON.stringify(endpoints));
+        prefs.set("oauthModelSelectionCache", JSON.stringify(enabled));
+        try {
+          const view = getSelectedModelInfo(id);
+          assert.equal(view.currentModel, model);
+          assert.equal(
+            selectedModelProviderCache.get(id),
+            view.currentProviderId,
+          );
+          assert.equal(getSelectedProfileForItem(id).apiBase, expected);
+          prefs.set("oauthModelListCache", "{}");
+          assert.isEmpty(getSelectedModelInfo(id).currentModel);
+          assert.isTrue(getSelectedProfileForItem(id).unavailable);
+        } finally {
+          selectedModelCache.delete(id);
+          selectedModelProviderCache.delete(id);
+        }
+      });
+    }
+
+    it("does not save a replacement when the translation selector refreshes", function () {
+      cache({
+        public: [{ id: "shared", apiBase: "https://public.invalid/v1" }],
+      });
+      prefs.set("lastUsedModelName.translate", "shared");
+      prefs.set("lastUsedModelProvider.translate", "private");
+      global.Zotero.Prefs.set = (k: string, v: string) =>
+        prefs.set(k.replace(/^extensions\.zotero\.aidea\./, ""), v);
+      const ctl = {
+        classList: { remove() {}, toggle() {} },
+        style: {},
+        dataset: {},
+        appendChild() {},
+        addEventListener() {},
+        querySelectorAll() {
+          return [];
+        },
+      };
+      const drop = {
+        ...ctl,
+        querySelector: () => ctl,
+        closest: () => null,
+        ownerDocument: {
+          createElementNS: () => ({ ...ctl }),
+          querySelector: () => null,
+        },
+      };
+      assert.equal(
+        populateTranslateModelSelector(drop as unknown as HTMLElement),
+        "",
+      );
+      assert.equal(prefs.get("lastUsedModelProvider.translate"), "private");
+    });
+
+    it("blocks a changed address even if the queue still knows the provider and model names", async function () {
+      const { resolveQueueModel } =
+        await import("../src/modules/pdfTranslator/translationQueueService");
+      const { selectedModelRouteCache } =
+        await import("../src/modules/contextPanel/state");
+      const id = 82001;
+      prefs.set("lastUsedModelProvider.translate", "acme");
+      prefs.set("lastUsedModelName.translate", "shared");
+      cache({
+        acme: [
+          {
+            id: "shared",
+            apiBase: "https://first.invalid/v1",
+            apiKey: "test-secret",
+          },
+        ],
+      });
+      try {
+        const task = await resolveQueueModel();
+        assert.isNotEmpty(task.routeStamp);
+        assert.notInclude(JSON.stringify(task), "first.invalid");
+        assert.notInclude(JSON.stringify(task), "test-secret");
+        assert.equal(
+          getSelectedProfileForItem(id).apiBase,
+          "https://first.invalid/v1",
+        );
+        prefs.set("lastUsedModelRoute.translate", task.routeStamp!);
+        // Changing credentials at the same address is legitimate.
+        cache({
+          acme: [
+            {
+              id: "shared",
+              apiBase: "https://first.invalid/v1/",
+              apiKey: "renewed",
+            },
+          ],
+        });
+        assert.equal(
+          (
+            await resolveModelCredentials(
+              task.modelName,
+              task.providerId,
+              task.routeStamp,
+            )
+          )?.oauthProxy?.apiKey,
+          "renewed",
+        );
+        cache({
+          acme: [{ id: "shared", apiBase: "https://second.invalid/v1" }],
+        });
+        assert.isNull(
+          await resolveModelCredentials(
+            task.modelName,
+            task.providerId,
+            task.routeStamp,
+          ),
+        );
+        assert.isEmpty((await resolveQueueModel()).modelName);
+        assert.isTrue(getSelectedProfileForItem(id).unavailable);
+      } finally {
+        selectedModelCache.delete(id);
+        selectedModelProviderCache.delete(id);
+        selectedModelRouteCache.delete(id);
+      }
+    });
+
+    it("requires an explicit route for a legacy name shared by two providers", async function () {
+      cache({
+        a: [{ id: "shared", apiBase: "https://a.invalid" }],
+        b: [{ id: "shared", apiBase: "https://b.invalid" }],
+      });
+      assert.isNull(await resolveModelCredentials("shared"));
     });
 
     it("does not select the public endpoint after the queued private provider disappears", async function () {

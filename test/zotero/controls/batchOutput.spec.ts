@@ -57,6 +57,16 @@ describe("batch PDF output in Zotero", function () {
       "translate.outputDual": true,
       "translate.targetLang": "zh-CN",
       "lastUsedModelName.translate": "not-called",
+      "lastUsedModelProvider.translate": "fixture",
+      oauthModelListCache: JSON.stringify({
+        fixture: [
+          {
+            id: "not-called",
+            apiBase: "http://127.0.0.1:1/v1",
+            apiKey: "test",
+          },
+        ],
+      }),
     };
     const backups = Object.keys(prefs).map((key) => {
       const full = `extensions.zotero.aidea.${key}`;

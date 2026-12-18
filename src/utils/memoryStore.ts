@@ -1,3 +1,4 @@
+import { config } from "../../package.json";
 import {
   isGlobalPortalItem,
   resolveActiveLibraryID,
@@ -32,16 +33,22 @@ const MEMORY_TEXT_INDEX = "zotero_ai_memories_text_norm_idx";
 const MEMORY_MAX_TEXT = 500;
 const MEMORY_CAPTURE_MAX_PER_TURN = 3;
 
+const MEMORY_SOURCES = "zotero_ai_memory_sources";
+// Match explicit instructions and first-person preferences, never a word
+// that happens to occur in an article ("important", "always", "need"...).
 const MEMORY_TRIGGERS = [
-  /remember/i,
-  /prefer|like|love|hate|want|need/i,
-  /always|never|important/i,
-  /decided|we will use|use .* instead/i,
-  /\+\d{7,}/,
-  /[\w.+-]+@[\w.-]+\.\w+/,
-  /\bmy\s+\w+\s+is\b/i,
-  /\bI\s+(?:am|work|study|use)\b/i,
+  /^(?:please\s+)?(?:remember (?:that I |to |my )|I (?:prefer|would like you to) |my preference is )/i,
+  /^(?:请|請)?(?:记住|記住|我(?:更)?(?:喜欢|喜歡|偏好|希望你)|以后请|以後請)/,
 ];
+const CONTACT_INFO =
+  /@|(?:\+?\d[ .()-]*){7,}|(?:https?:\/\/|www\.)|(?:api[_ -]?key|password|access[_ -]?token|密钥|密码)\s*[:：=]/i;
+
+export function memoryEnabled(): boolean {
+  return (
+    String(Zotero.Prefs.get(`${config.prefsPrefix}.memory.enabled`, true)) !==
+    "false"
+  );
+}
 
 const PROMPT_INJECTION_PATTERNS = [
   /ignore (all|any|previous|above|prior) instructions/i,
@@ -119,7 +126,13 @@ export function shouldCaptureMemoryText(
     50,
     Math.floor(options?.maxChars || MEMORY_MAX_TEXT),
   );
-  if (normalized.length < 10 || normalized.length > maxChars) return false;
+  if (
+    normalized.length < 6 ||
+    normalized.length > maxChars ||
+    CONTACT_INFO.test(normalized) ||
+    /[\n\r]/.test(text.trim())
+  )
+    return false;
   if (normalized.includes("<relevant-memories>")) return false;
   if (normalized.startsWith("<") && normalized.includes("</")) return false;
   if (looksLikePromptInjection(normalized)) return false;
@@ -216,6 +229,8 @@ export async function initMemoryStore(): Promise<void> {
         last_hit_at INTEGER
       )`,
     );
+    await Zotero.DB.queryAsync(`CREATE TABLE IF NOT EXISTS ${MEMORY_SOURCES} (
+      memory_id INTEGER NOT NULL, conversation_key INTEGER NOT NULL, PRIMARY KEY(memory_id,conversation_key))`);
     await Zotero.DB.queryAsync(
       `CREATE INDEX IF NOT EXISTS ${MEMORY_LIBRARY_INDEX}
        ON ${MEMORY_TABLE} (library_id, updated_at DESC, id DESC)`,
@@ -240,9 +255,10 @@ export function resolveMemoryLibraryID(
   return resolveActiveLibraryID();
 }
 
-async function listLibraryMemories(
+export async function listLibraryMemories(
   libraryID: number,
-  limit = 200,
+  limit = MAX_MEMORIES_PER_LIBRARY,
+  recallableOnly = false,
 ): Promise<MemoryEntry[]> {
   const normalizedLibraryID = normalizePositiveInt(libraryID);
   if (!normalizedLibraryID) return [];
@@ -259,6 +275,7 @@ async function listLibraryMemories(
             last_hit_at AS lastHitAt
      FROM ${MEMORY_TABLE}
      WHERE library_id = ?
+     ${recallableOnly ? `AND EXISTS (SELECT 1 FROM ${MEMORY_SOURCES} s WHERE s.memory_id=${MEMORY_TABLE}.id)` : ""}
      ORDER BY updated_at DESC, id DESC
      LIMIT ?`,
     [normalizedLibraryID, Math.max(1, Math.floor(limit))],
@@ -300,18 +317,64 @@ async function findDuplicateMemory(
   )) as Array<Record<string, unknown>> | undefined;
   if (exactRows?.length) return rowToMemoryEntry(exactRows[0]);
 
-  const recent = await listLibraryMemories(normalizedLibraryID, 80);
-  const tokens = tokenize(normalizedText);
-  let best: MemoryEntry | null = null;
-  let bestScore = 0;
-  for (const entry of recent) {
-    const score = tokenJaccard(tokens, tokenize(entry.text));
-    if (score > bestScore) {
-      best = entry;
-      bestScore = score;
-    }
+  // Never let a "similar" preference (e.g. one with a negation) acquire
+  // the provenance of another conversation.
+  return null;
+}
+
+export async function removeMemory(
+  id: number,
+  libraryID: number,
+): Promise<void> {
+  await Zotero.DB.executeTransaction(async () => {
+    await Zotero.DB.queryAsync(
+      `DELETE FROM ${MEMORY_SOURCES} WHERE memory_id IN (SELECT id FROM ${MEMORY_TABLE} WHERE id=? AND library_id=?)`,
+      [id, libraryID],
+    );
+    await Zotero.DB.queryAsync(
+      `DELETE FROM ${MEMORY_TABLE} WHERE id=? AND library_id=?`,
+      [id, libraryID],
+    );
+  });
+}
+
+/** Called in the same transaction as a clear/delete. Legacy rows have no
+ * verified provenance and never participate in recall. */
+export async function forgetConversationMemories(
+  keys?: readonly number[],
+): Promise<void> {
+  if (
+    !(await Zotero.DB.valueQueryAsync(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='zotero_ai_memories'",
+    ))
+  )
+    return;
+  const sources = await Zotero.DB.valueQueryAsync(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='zotero_ai_memory_sources'",
+  );
+  if (!keys) {
+    if (sources) await Zotero.DB.queryAsync(`DELETE FROM ${MEMORY_SOURCES}`);
+    await Zotero.DB.queryAsync(`DELETE FROM ${MEMORY_TABLE}`);
+    return;
   }
-  return bestScore >= 0.9 ? best : null;
+  for (const key of keys) {
+    if (sources) {
+      await Zotero.DB.queryAsync(
+        `DELETE FROM ${MEMORY_SOURCES} WHERE conversation_key=?`,
+        [key],
+      );
+      await Zotero.DB.queryAsync(
+        `UPDATE ${MEMORY_TABLE}
+        SET source_conversation_key=(SELECT MIN(conversation_key) FROM ${MEMORY_SOURCES} WHERE memory_id=${MEMORY_TABLE}.id)
+        WHERE source_conversation_key=? AND EXISTS(SELECT 1 FROM ${MEMORY_SOURCES} WHERE memory_id=${MEMORY_TABLE}.id)`,
+        [key],
+      );
+    }
+    await Zotero.DB.queryAsync(
+      `DELETE FROM ${MEMORY_TABLE} WHERE source_conversation_key=?`,
+      [key],
+    );
+  }
 }
 
 export async function storeMemory(params: {
@@ -407,7 +470,10 @@ export async function searchMemories(params: {
   const minScore = Number.isFinite(params.minScore)
     ? Number(params.minScore)
     : 0.35;
-  const candidates = await listLibraryMemories(libraryID, 120);
+  if (!memoryEnabled()) return [];
+  const candidates = (await listLibraryMemories(libraryID, 120, true)).filter(
+    (entry) => shouldCaptureMemoryText(entry.text),
+  );
   const scored = candidates
     .map((entry) => ({ entry, score: scoreMemory(query, entry) }))
     .filter((r) => r.score >= minScore)
@@ -433,22 +499,40 @@ export async function autoCaptureUserMemories(params: {
   maxChars?: number;
 }): Promise<number> {
   const libraryID = normalizePositiveInt(params.libraryID);
-  if (!libraryID) return 0;
+  const key = normalizePositiveInt(params.conversationKey);
+  if (!libraryID || !key || !memoryEnabled()) return 0;
   const unique = new Set<string>();
   let stored = 0;
   for (const raw of params.texts) {
+    if (!shouldCaptureMemoryText(raw, { maxChars: params.maxChars })) continue;
     const text = normalizeMemoryText(raw);
     if (!text) continue;
     const dedupKey = normalizeTextForDedup(text);
     if (!dedupKey || unique.has(dedupKey)) continue;
     unique.add(dedupKey);
     if (!shouldCaptureMemoryText(text, { maxChars: params.maxChars })) continue;
-    const result = await storeMemory({
-      libraryID,
-      text,
-      category: detectMemoryCategory(text),
-      importance: 0.7,
-      sourceConversationKey: params.conversationKey,
+    const result = await Zotero.DB.executeTransaction(async () => {
+      const saved = await storeMemory({
+        libraryID,
+        text,
+        category: detectMemoryCategory(text),
+        importance: 0.7,
+        sourceConversationKey: key,
+      });
+      await Zotero.DB.queryAsync(
+        `INSERT OR IGNORE INTO ${MEMORY_SOURCES}(memory_id,conversation_key)
+      SELECT id,? FROM ${MEMORY_TABLE} WHERE library_id=? AND text_norm=? ORDER BY updated_at DESC,id DESC LIMIT 1`,
+        [key, libraryID, dedupKey],
+      );
+      await Zotero.DB.queryAsync(
+        `UPDATE ${MEMORY_TABLE} SET source_conversation_key=(SELECT MIN(conversation_key) FROM ${MEMORY_SOURCES} WHERE memory_id=${MEMORY_TABLE}.id)
+      WHERE id IN (SELECT memory_id FROM ${MEMORY_SOURCES} WHERE conversation_key=?)`,
+        [key],
+      );
+      await Zotero.DB.queryAsync(
+        `DELETE FROM ${MEMORY_SOURCES} WHERE memory_id NOT IN (SELECT id FROM ${MEMORY_TABLE})`,
+      );
+      return saved;
     });
     if (result.action === "created") {
       stored++;

@@ -273,7 +273,7 @@ describe("reading context and citations", function () {
       // The document fits its escaped-text budget. Escaping recalled memory
       // still exercises the final guard, which must retain that memory.
       const question = "QA_MEMORY_KEEP compare methods";
-      const memoryText = question + "\\".repeat(800);
+      const memoryText = "I prefer " + question + "\\".repeat(445);
       const attachment = await paper(
         91,
         Array.from(

@@ -11,7 +11,20 @@ import { activePaperConversationByItem } from "./state";
 // Conversation key
 // ---------------------------------------------------------------------------
 
-export function getConversationKey(item: Zotero.Item): number {
+const panelConversation = new WeakMap<
+  Element,
+  { itemId: number; key: number }
+>();
+export function bindPanelConversation(
+  body: Element,
+  item: Zotero.Item,
+  key: number,
+) {
+  panelConversation.set(body, { itemId: item.id, key });
+}
+export function getConversationKey(item: Zotero.Item, body?: Element): number {
+  const binding = body && panelConversation.get(body);
+  if (binding?.itemId === item.id) return binding.key;
   // For Reader items, use the active paper conversation key if available.
   const paperKey = activePaperConversationByItem.get(item.id);
   if (paperKey && paperKey > 0) return paperKey;

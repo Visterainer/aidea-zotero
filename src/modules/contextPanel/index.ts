@@ -31,25 +31,21 @@ import {
   activeConversationModeByLibrary,
   activeGlobalConversationByLibrary,
   chatHistory,
-  loadedConversationKeys,
   readerContextPanelRegistered,
   setReaderContextPanelRegistered,
   recentReaderSelectionCache,
-  conversationContextPool,
 } from "./state";
 import { clearConversation as clearStoredConversation } from "../../utils/chatStore";
 import {
   ATTACHMENT_GC_MIN_AGE_MS,
-  clearOwnerAttachmentRefs,
   collectAndDeleteUnreferencedBlobs,
 } from "../../utils/attachmentRefStore";
 import { normalizeSelectedText, sanitizeText, setStatus } from "./textUtils";
-import { copyTextToClipboard, zoneBSummaryCache } from "./chat";
+import { copyTextToClipboard } from "./chat";
 import {
   getItemSelectionCacheKeys,
   appendSelectedTextContextForItem,
   applySelectedTextPreview,
-  getActiveContextAttachmentFromTabs,
   getActiveReaderDocumentAttachmentFromTabs,
 } from "./contextResolution";
 import {
@@ -74,6 +70,8 @@ import {
 } from "./languages";
 import {
   isSelectionTranslateEnabled,
+  isSelectionTranslateAutoEnabled,
+  AUTO_TRANSLATE_LIMIT,
   translateSelectedTextForReader,
 } from "./selectionTranslate";
 import { EPUB_CONTENT_TYPE, getReaderDocumentKind } from "./documentContext";
@@ -777,20 +775,15 @@ export function registerReaderSelectionTracking() {
     "renderTextSelectionPopup"
   > = (event) => {
     const i18n = getPanelI18n();
+    const forTranslation = (value: string) => sanitizeText(value).trim();
     const selectedText = (() => {
-      const fromAnnotation = normalizeSelectedText(
+      const fromAnnotation = forTranslation(
         event.params?.annotation?.text || "",
       );
       if (fromAnnotation) return fromAnnotation;
-      const fromPopupDoc = getSelectionFromDocument(
-        event.doc,
-        normalizeSelectedText,
-      );
+      const fromPopupDoc = getSelectionFromDocument(event.doc, forTranslation);
       if (fromPopupDoc) return fromPopupDoc;
-      return getFirstSelectionFromReader(
-        event.reader as any,
-        normalizeSelectedText,
-      );
+      return getFirstSelectionFromReader(event.reader as any, forTranslation);
     })();
     const itemId = event.reader?._item?.id || event.reader?.itemID;
     if (typeof itemId !== "number") return;
@@ -2029,7 +2022,12 @@ export function registerReaderSelectionTracking() {
           popupCleanups.push(cleanupSelectionPopup);
 
           const runSelectionTranslate = async () => {
-            if (translateRunning || !wrap.isConnected) return;
+            if (
+              translateRunning ||
+              !wrap.isConnected ||
+              !isSelectionTranslateEnabled()
+            )
+              return;
             translateRunning = true;
             let popupStream: ReturnType<
               typeof createSelectionTranslatePopupStream
@@ -2043,7 +2041,7 @@ export function registerReaderSelectionTracking() {
             setAddToNoteButtonLabel(noteText.addToNote);
             try {
               const effectiveSelectedText =
-                normalizeSelectedText(selectedText) ||
+                forTranslation(selectedText) ||
                 resolveSelectedTextForPopupAction();
               if (!item || !effectiveSelectedText) {
                 resultBox.textContent = text.failed;
@@ -2133,7 +2131,29 @@ export function registerReaderSelectionTracking() {
               cleanupSelectionPopup();
               return;
             }
-            void runSelectionTranslate();
+            if (
+              isSelectionTranslateAutoEnabled() &&
+              selectedText.length <= AUTO_TRANSLATE_LIMIT
+            ) {
+              void runSelectionTranslate();
+            } else {
+              const manual = event.doc.createElementNS(
+                "http://www.w3.org/1999/xhtml",
+                "button",
+              ) as HTMLButtonElement;
+              manual.type = "button";
+              manual.textContent =
+                i18n.translate + " (" + selectedText.length + ")";
+              manual.style.cssText =
+                "cursor:pointer;padding:4px 12px;border-radius:6px";
+              manual.addEventListener("click", (e) => {
+                e.stopPropagation();
+                resultBox.textContent = text.translating;
+                void runSelectionTranslate();
+              });
+              resultBox.replaceChildren(manual);
+              selectionTranslateContentChanged?.();
+            }
           }, 0);
         } catch (err) {
           ztoolkit.log("LLM: failed to append selection translate popup", err);
@@ -2314,24 +2334,11 @@ export function unregisterReaderSelectionTracking() {
   recentReaderSelectionCache.clear();
 }
 
-export function clearConversation(itemId: number) {
-  chatHistory.delete(itemId);
-  conversationContextPool.delete(itemId);
-  zoneBSummaryCache.delete(itemId);
-  loadedConversationKeys.add(itemId);
-  void clearStoredConversation(itemId).catch((err) => {
-    ztoolkit.log("LLM: Failed to clear persisted chat history", err);
-  });
-  void clearOwnerAttachmentRefs("conversation", itemId).catch((err) => {
-    ztoolkit.log(
-      "LLM: Failed to clear persisted conversation attachment refs",
-      err,
-    );
-  });
-  void collectAndDeleteUnreferencedBlobs(ATTACHMENT_GC_MIN_AGE_MS).catch(
-    (err) => {
-      ztoolkit.log("LLM: Failed to collect unreferenced attachment blobs", err);
-    },
+export async function clearConversation(itemId: number) {
+  await clearStoredConversation(itemId);
+  await collectAndDeleteUnreferencedBlobs(ATTACHMENT_GC_MIN_AGE_MS).catch(
+    (err) =>
+      ztoolkit.log("LLM: Failed to collect unreferenced attachment blobs", err),
   );
 }
 

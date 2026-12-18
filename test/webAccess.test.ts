@@ -656,6 +656,50 @@ describe("webAccess module", function () {
       );
     });
 
+    it("replaces a 503 placeholder with current metadata without fetching, and retries expired failures only when online", async function () {
+      let count = 0;
+      const url = "https://papers.example.org/synthetic";
+      const card = await resolveLinkCard(url, {
+        fetchImpl: async () => makeResponse("", { status: 503 }),
+      });
+      assert.isTrue(card.degraded);
+      const fetchImpl = async () => {
+        count++;
+        return makeResponse("<title>Live</title>");
+      };
+      const options = { cachedCards: [card], fetchImpl };
+      clearLinkCardCache();
+      assert.isTrue((await resolveLinkCard(url, options)).degraded);
+      card.fetchedAt = Date.now() - 24 * 60 * 60000;
+      const second = await resolveLinkCard(url, {
+        ...options,
+        webSources: [
+          {
+            url,
+            title: "Correct title",
+            domain: "papers.example.org",
+            source: "OpenAlex",
+          },
+        ],
+      });
+      assert.equal(second.title, "Correct title");
+      assert.isFalse(second.degraded);
+      clearLinkCardCache();
+      const g = globalThis as any,
+        prior = g.Services;
+      try {
+        g.Services = { io: { offline: true } };
+        assert.isTrue((await resolveLinkCard(url, options)).degraded);
+        assert.equal(count, 0);
+        g.Services.io.offline = false;
+        assert.equal((await resolveLinkCard(url, options)).title, "Live");
+        assert.equal(count, 1);
+      } finally {
+        g.Services = prior;
+        clearLinkCardCache();
+      }
+    });
+
     it("reuses persisted linkCards and webSources with zero network fetches", async function () {
       let fetchCount = 0;
       const countingFetch: WebFetchLike = async () => {

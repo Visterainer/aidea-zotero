@@ -53,7 +53,16 @@ describe("memoryStore", function () {
         shouldCaptureMemoryText("I prefer using MLA citation style"),
       );
       assert.isTrue(shouldCaptureMemoryText("Remember to always cite sources"));
-      assert.isTrue(shouldCaptureMemoryText("My email is alice@example.com"));
+      assert.isFalse(shouldCaptureMemoryText("My email is alice@example.com"));
+      assert.isFalse(
+        shouldCaptureMemoryText("Remember that I use alice@example.com"),
+      );
+      assert.isFalse(
+        shouldCaptureMemoryText(
+          "It is important to note that this paper uses X.",
+        ),
+      );
+      assert.isTrue(shouldCaptureMemoryText("我偏好中文回答。"));
     });
 
     it("should reject text that's too short", function () {

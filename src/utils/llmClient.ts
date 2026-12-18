@@ -1,3 +1,4 @@
+import { trackStreamCompletion, type StreamReporter } from "./streamCompletion";
 /**
  * LLM API Client
  *
@@ -19,7 +20,6 @@ import {
   getOpenAIReasoningProfileForModel,
   getQwenReasoningProfileForModel,
   getReasoningDefaultLevelForModel,
-  getRuntimeReasoningOptionsForModel,
   shouldUseDeepseekThinkingPayload,
   supportsReasoningForModel,
 } from "./reasoningProfiles";
@@ -27,14 +27,10 @@ import type {
   ReasoningProvider,
   ReasoningLevel,
   OpenAIReasoningEffort,
-  OpenAIReasoningProfile,
-  GeminiThinkingParam,
-  GeminiThinkingValue,
   GeminiReasoningOption,
   GeminiReasoningProfile,
   AnthropicReasoningProfile,
   QwenReasoningProfile,
-  RuntimeReasoningOption,
 } from "./reasoningProfiles";
 import {
   API_ENDPOINT,
@@ -111,6 +107,8 @@ export type ReasoningConfig = {
   level: ReasoningLevel;
 };
 export type ChatFileAttachment = {
+  /** True if the current prompt already carries the local excerpt. */
+  hasExcerpt?: boolean;
   name: string;
   mimeType?: string;
   storedPath?: string;
@@ -118,6 +116,7 @@ export type ChatFileAttachment = {
 };
 
 export type ChatParams = {
+  onStreamIssue?: StreamReporter;
   prompt: string;
   /** Task-specific system instructions, replacing the conversational prompt. */
   systemPrompt?: string;
@@ -468,7 +467,10 @@ function buildImagePromptWithChatInputs(
 }
 
 type IOUtilsLike = {
-  read?: (path: string) => Promise<Uint8Array | ArrayBuffer>;
+  read?: (
+    path: string,
+    options?: { maxBytes: number },
+  ) => Promise<Uint8Array | ArrayBuffer>;
 };
 
 type OSFileLike = {
@@ -563,7 +565,11 @@ async function readLocalFileBytes(path: string): Promise<Uint8Array> {
   const io = getIOUtils();
   if (io?.read) {
     attempted.push("IOUtils.read");
-    const data = await io.read(normalizedPath);
+    const data = await io.read(normalizedPath, {
+      maxBytes: 50 * 1024 * 1024 + 1,
+    });
+    if (data.byteLength > 50 * 1024 * 1024)
+      throw new Error("File exceeds 50 MiB");
     const bytes = coerceToBytes(data);
     if (bytes) return bytes;
   }
@@ -663,6 +669,7 @@ function normalizeUploadableAttachments(
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
+      hasExcerpt: attachment.hasExcerpt,
       name,
       mimeType,
       storedPath,
@@ -798,6 +805,19 @@ async function uploadAttachmentForResponses(params: {
 
   throwIfAborted(params.signal);
   const bytes = await readLocalFileBytes(storedPath);
+  if (!bytes.length || bytes.length > 50 * 1024 * 1024)
+    throw new Error("Invalid attachment length");
+  if (params.attachment.contentHash) {
+    const digest = await globalThis.crypto.subtle.digest(
+      "SHA-256",
+      new Uint8Array(bytes).buffer,
+    );
+    const actual = Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    if (actual !== params.attachment.contentHash)
+      throw new Error("Attachment content changed");
+  }
   throwIfAborted(params.signal);
 
   const headers: Record<string, string> = {};
@@ -861,6 +881,7 @@ async function uploadFilesForResponses(params: {
   apiKey: string;
   attachments: ChatFileAttachment[] | undefined;
   signal?: AbortSignal;
+  onStreamIssue?: StreamReporter;
 }): Promise<string[]> {
   const uploadable = normalizeUploadableAttachments(params.attachments);
   if (!uploadable.length) return [];
@@ -881,6 +902,12 @@ async function uploadFilesForResponses(params: {
     } catch (err) {
       throwIfAborted(params.signal);
       if ((err as { name?: string })?.name === "AbortError") throw err;
+      if (attachment.hasExcerpt) params.onStreamIssue?.("upload");
+      if (!attachment.hasExcerpt)
+        throw new Error(
+          `Attachment upload failed. No content sent. / 附件上传失败，未提交提问：${attachment.name}`,
+          { cause: err },
+        );
       ztoolkit.log(
         "LLM: Failed to upload attachment to Responses API",
         attachment.name,
@@ -2076,8 +2103,24 @@ export async function callLLM(params: ChatParams): Promise<string> {
     systemPrompt: params.systemPrompt,
   });
   const oauthProvider = markerToProvider(apiBase);
+  if (
+    !isResponsesBase(apiBase) &&
+    params.attachments?.some((f) => f.hasExcerpt === false)
+  )
+    throw new Error("No attachment content available / 附件缺少可用正文");
+  // A partial chat reply can be shown with a warning. Automatic titles,
+  // author notes and selection summaries have nowhere to show that warning.
+  const report: StreamReporter =
+    params.onStreamIssue ??
+    ((issue) => {
+      if (issue !== "upload")
+        throw new Error(
+          `Incomplete model response (${issue}) / 模型回复不完整`,
+        );
+    });
   if (oauthProvider) {
     const rawText = await chatWithProviderOAuth({
+      onStreamIssue: report,
       provider: oauthProvider,
       model,
       prompt: params.prompt,
@@ -2099,6 +2142,7 @@ export async function callLLM(params: ChatParams): Promise<string> {
         apiBase,
         apiKey,
         attachments: params.attachments,
+        onStreamIssue: params.onStreamIssue,
         signal: params.signal,
       })
     : [];
@@ -2154,6 +2198,11 @@ export async function callLLM(params: ChatParams): Promise<string> {
     output_text?: string;
     output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
   };
+  const diagnostic = extractStreamErrorMessage(data);
+  if (diagnostic) throw new Error(diagnostic);
+  const completion = trackStreamCompletion(report);
+  completion.observe(data, true);
+  completion.finish("");
   if (useResponses) {
     return normalizeModelOutput(extractResponsesOutputText(data)).text;
   }
@@ -2208,7 +2257,9 @@ function createChatSseLineHandler(
   onDelta: (delta: string) => void,
   onReasoning: ((event: ReasoningEvent) => void) | undefined,
   logLabel: string,
+  onIssue?: StreamReporter,
 ) {
+  const completion = trackStreamCompletion(onIssue);
   let fullText = "";
   let sawDataLine = false;
   let nonSseBody = "";
@@ -2240,7 +2291,8 @@ function createChatSseLineHandler(
     }
   };
 
-  const handleParsed = (parsed: unknown) => {
+  const handleParsed = (parsed: unknown, whole = false) => {
+    completion.observe(parsed, whole);
     const streamError = extractStreamErrorMessage(parsed);
     if (streamError) {
       if (!fullText) throw new Error(streamError);
@@ -2266,11 +2318,13 @@ function createChatSseLineHandler(
       sawDataLine = true;
       nonSseBody = "";
       const data = trimmed.slice(5).trim();
-      if (!data || data === "[DONE]") return;
+      if (data === "[DONE]") return completion.done();
+      if (!data) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(data);
       } catch (err) {
+        completion.malformed();
         ztoolkit.log(`${logLabel} parse error:`, err);
         return;
       }
@@ -2288,11 +2342,13 @@ function createChatSseLineHandler(
         try {
           parsed = JSON.parse(body);
         } catch {
-          return fullText;
+          throw new Error(
+            "Invalid JSON model response / 模型返回了不完整的 JSON",
+          );
         }
-        handleParsed(parsed);
+        handleParsed(parsed, true);
       }
-      return fullText;
+      return completion.finish(fullText);
     },
   };
 }
@@ -2302,6 +2358,7 @@ function createChatSseLineHandler(
  * Rejects on HTTP errors, network errors, or abort.
  */
 function xhrStream(params: {
+  onStreamIssue?: StreamReporter;
   XHRCtor: typeof XMLHttpRequest;
   url: string;
   apiKey: string;
@@ -2329,6 +2386,7 @@ function xhrStream(params: {
       onDelta,
       onReasoning,
       "LLM XHR stream",
+      params.onStreamIssue,
     );
 
     const onAbortSignal = () => {
@@ -2480,6 +2538,11 @@ export async function callLLMStream(
     systemPrompt: params.systemPrompt,
   });
   const oauthProvider = markerToProvider(apiBase);
+  if (
+    !isResponsesBase(apiBase) &&
+    params.attachments?.some((f) => f.hasExcerpt === false)
+  )
+    throw new Error("No attachment content available / 附件缺少可用正文");
   if (oauthProvider) {
     const rawText = await chatWithProviderOAuth({
       provider: oauthProvider,
@@ -2497,6 +2560,7 @@ export async function callLLMStream(
       onWebSearchStatus: params.onWebSearchStatus,
       onWebCitation: params.onWebCitation,
       onDelta: rawOnDelta,
+      onStreamIssue: params.onStreamIssue,
     });
     return finishNormalizedOutput(rawText);
   }
@@ -2507,6 +2571,7 @@ export async function callLLMStream(
         apiBase,
         apiKey,
         attachments: params.attachments,
+        onStreamIssue: params.onStreamIssue,
         signal: params.signal,
       })
     : [];
@@ -2608,6 +2673,7 @@ export async function callLLMStream(
         const rawText = await withTransientRetry(
           async () =>
             xhrStream({
+              onStreamIssue: params.onStreamIssue,
               XHRCtor,
               url,
               apiKey,
@@ -2764,6 +2830,7 @@ export async function callLLMStream(
   }
 
   const responsesStreamOpts = {
+    onStreamIssue: params.onStreamIssue,
     onWebSearchStatus: params.onWebSearchStatus,
     onWebCitation: params.onWebCitation,
   };
@@ -2772,7 +2839,13 @@ export async function callLLMStream(
     const rawBody = await res.text();
     const trimmed = rawBody.trim();
     if (!trimmed) {
-      return finishNormalizedOutput(await callLLM({ ...params, systemPrompt }));
+      // Empty legacy transports may need non-streaming. Never retry a
+      // partial answer or recalculate the destination from changed prefs.
+      throwIfAborted(params.signal);
+      if (sawRawContent) throw new Error("Stream interrupted");
+      return finishNormalizedOutput(
+        await callLLM({ ...params, apiBase, apiKey, model, systemPrompt }),
+      );
     }
     if (useResponses) {
       return finishNormalizedOutput(
@@ -2784,21 +2857,11 @@ export async function callLLMStream(
         ),
       );
     }
-    if (trimmed.startsWith("{")) {
-      try {
-        const data = JSON.parse(trimmed) as CompletionResponse;
-        const msg = data?.choices?.[0]?.message?.content;
-        const text = typeof msg === "string" ? msg : "";
-        if (text) rawOnDelta(text);
-        return finishNormalizedOutput(text);
-      } catch {
-        /* fall through to SSE lines */
-      }
-    }
     const sse = createChatSseLineHandler(
       rawOnDelta,
       rawOnReasoning,
       "LLM stream",
+      params.onStreamIssue,
     );
     for (const line of rawBody.split("\n")) sse.handleLine(line);
     return finishNormalizedOutput(sse.finish());
@@ -2811,7 +2874,12 @@ export async function callLLMStream(
         rawOnReasoning,
         responsesStreamOpts,
       )
-    : await parseStreamResponse(res.body, rawOnDelta, rawOnReasoning);
+    : await parseStreamResponse(
+        res.body,
+        rawOnDelta,
+        rawOnReasoning,
+        params.onStreamIssue,
+      );
   return finishNormalizedOutput(rawText);
 }
 
@@ -2859,10 +2927,16 @@ async function parseStreamResponse(
   body: ReadableStream<Uint8Array>,
   onDelta: (delta: string) => void,
   onReasoning?: (event: ReasoningEvent) => void,
+  onIssue?: StreamReporter,
 ): Promise<string> {
   const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const decoder = new TextDecoder("utf-8");
-  const sse = createChatSseLineHandler(onDelta, onReasoning, "LLM stream");
+  const sse = createChatSseLineHandler(
+    onDelta,
+    onReasoning,
+    "LLM stream",
+    onIssue,
+  );
   let buffer = "";
 
   let streamFailed = false;
@@ -2896,11 +2970,14 @@ async function parseResponsesStream(
   onDelta: (delta: string) => void,
   onReasoning?: (event: ReasoningEvent) => void,
   options?: {
+    onStreamIssue?: StreamReporter;
     onWebSearchStatus?: (status: "searching") => void;
     onWebCitation?: (citation: NativeWebCitation) => void;
   },
 ): Promise<string> {
+  const completion = trackStreamCompletion(options?.onStreamIssue);
   let fullText = "";
+  let rawJSON = "";
   let sawOutputTextDelta = false;
   let sawSummaryDelta = false;
   let sawDetailsDelta = false;
@@ -2924,18 +3001,28 @@ async function parseResponsesStream(
 
   const handleLine = (line: string) => {
     const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) return;
+    if (!trimmed.startsWith("data:")) {
+      if (
+        (rawJSON || trimmed.startsWith("{")) &&
+        rawJSON.length < 4 * 1024 * 1024
+      )
+        rawJSON += line + "\n";
+      return;
+    }
 
     const data = trimmed.slice(5).trim();
-    if (!data || data === "[DONE]") return;
+    if (data === "[DONE]") return completion.done();
+    if (!data) return;
 
     let parsedEvent: unknown;
     try {
       parsedEvent = JSON.parse(data);
     } catch (err) {
+      completion.malformed();
       ztoolkit.log("LLM responses stream parse error:", err);
       return;
     }
+    completion.observe(parsedEvent);
     const streamError = extractStreamErrorMessage(parsedEvent);
     if (streamError) {
       // Surface a failure that arrives before any answer text; after text
@@ -3223,9 +3310,20 @@ async function parseResponsesStream(
     }
   };
 
+  function finishResponses() {
+    if (!fullText && rawJSON.trim()) {
+      const parsed = JSON.parse(rawJSON);
+      completion.observe(parsed, true);
+      const error = extractStreamErrorMessage(parsed);
+      if (error) throw new Error(error);
+      fullText = extractResponsesOutputText(parsed);
+      if (fullText) onDelta(fullText);
+    }
+    return completion.finish(fullText);
+  }
   if (typeof body === "string") {
     for (const line of body.split("\n")) handleLine(line);
-    return fullText;
+    return finishResponses();
   }
 
   const reader = body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
@@ -3255,5 +3353,5 @@ async function parseResponsesStream(
     reader.releaseLock();
   }
 
-  return fullText;
+  return finishResponses();
 }

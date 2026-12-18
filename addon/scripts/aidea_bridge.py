@@ -6,6 +6,10 @@ Usage: python aidea_bridge.py <task.json>
 """
 
 import base64
+
+from aidea_completion import (
+    IncompleteTranslation, SegmentCache, checked_json, checked_responses, validate_segment,
+)
 import hmac
 import json
 import os
@@ -27,7 +31,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
-    import fitz  # PyMuPDF
+    import pymupdf as fitz
 except Exception:
     fitz = None
 
@@ -281,7 +285,7 @@ _ENGINE_LEVEL = re.compile(
 
 
 class _EngineErrors:
-    """Count ERROR records, not failed paragraphs; keep bounded diagnostics."""
+    """Count Rich log records once, even when the message wraps across lines."""
 
     def __init__(self):
         self.count = 0
@@ -289,6 +293,8 @@ class _EngineErrors:
         self.current = None
         self.service_error = None
         self.level_column = None
+        self.warning = None
+        self.warning_stats = {}
 
     def feed(self, line):
         level = _ENGINE_LEVEL.match(line)
@@ -299,19 +305,34 @@ class _EngineErrors:
             level = None
         if level:
             self._end_record()
-            if level[1] == "ERROR":
+            if level[1] == "WARNING":
+                self.warning = line.strip()[:2000]
+            elif level[1] == "ERROR":
                 self.count += 1
                 self.current = _sanitize_log_line(line.strip(), max_len=2000)
                 return True
+        elif self.warning is not None and line[:1].isspace():
+            self.warning = (self.warning + " " + line.strip())[:2000]
         elif self.current is not None:
             if line[:1].isspace() or re.match(r"^[\w.]+(?:Error|Exception):", line):
                 # Keep the exception end, not an unbounded echoed paragraph or traceback.
                 self.current = (self.current + " " + line.strip()[-2000:])[-2000:]
             else:
                 self._end_record()
+        else:
+            self._end_record()
+            self._count_warning(line)  # legacy plain-text warnings
         return False
 
+    def _count_warning(self, message):
+        key = _categorize_warning_line(message)
+        if key:
+            self.warning_stats[key] = self.warning_stats.get(key, 0) + 1
+
     def _end_record(self):
+        if self.warning is not None:
+            self._count_warning(self.warning)
+            self.warning = None
         if self.current is None:
             return
         # The simple translator quotes the entire source paragraph before the
@@ -338,13 +359,19 @@ class _EngineErrors:
 def _categorize_warning_line(line):
     text = str(line or "")
     lower = text.lower()
-    if "translation result is the same as input" in lower:
+    # Rich can split a single word in two. BabelDOC 0.7 prints this
+    # deprecation on every run. Keep it in the log, not the quality summary.
+    compact = re.sub(r"\s+", "", lower)
+    if ("translation_config" in compact
+            and "watermarkoutputmodeisdeprecated:itnolongeraddsawatermark" in compact):
+        return None
+    if "translationresultisthesameasinput" in compact:
         return "sameAsInput"
-    if "translation result is too long or too short" in lower:
+    if "translationresultistoolongortooshort" in compact:
         return "lengthMismatch"
-    if "translation result edit distance is too small" in lower:
+    if "translationresulteditdistanceistoosmall" in compact:
         return "editDistanceSmall"
-    if "fallback to simple translation" in lower:
+    if "fallbacktosimpletranslation" in compact:
         return "fallbackToSimple"
     if "warning" in lower:
         return "other"
@@ -352,10 +379,10 @@ def _categorize_warning_line(line):
 
 
 REFERENCE_HEADING_RE = re.compile(
-    r"(?im)^\s*(references|bibliography|works\s+cited|参考文献|参考资料)\s*$"
+    r"(?i)^\s*(?:\d+[.)]?\s+)?(?:references|bibliography|works\s+cited|参考文献|参考资料|參考文獻|參考資料)[:：]?\s*$"
 )
 APPENDIX_HEADING_RE = re.compile(
-    r"(?im)^\s*(appendix(?:es)?|supplementary(?:\s+materials?)?|附录|补充材料)\b"
+    r"(?i)^\s*(?:appendix(?:es)?\b|appendices\b|supplementary(?:\s+materials?)?\b|附录|附錄|补充材料|補充材料)"
 )
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
@@ -579,110 +606,65 @@ def _is_appendix_letter_heading(head_lines, letter_re):
 
 
 def classify_reference_and_appendix_pages(pdf_path, keep_appendix_translated=True):
-    """Section-based reference detection.
-
-    Instead of scoring each page independently (prone to false positives on
-    chart pages with many year labels), we:
-      1. Scan all pages for section headings (References, Appendix, etc.)
-      2. Find the "References" heading → mark as ref block start
-      3. Find the next heading after it → mark as ref block end
-      4. All pages between start and end = reference pages
-      5. If no "References" heading found → skip nothing (safe fallback)
-    """
-    result = {
-        "total_pages": 0,
-        "reference_pages": [],
-        "appendix_pages": [],
-    }
+    """Keep boundary pages containing body text, even when headings are far down."""
+    result = {"total_pages": 0, "reference_pages": [], "appendix_pages": [], "mixed_pages": []}
     if fitz is None:
         return result
-
     try:
         doc = fitz.open(pdf_path)
     except Exception:
         return result
 
-    # Phase 1: Scan all pages for section headings
-    # Each entry: (heading_type, page_no)
-    #   heading_type: "references" | "appendix" | "other_section"
-    sections = []
-    OTHER_SECTION_RE = re.compile(
-        r"(?im)^\s*(?:"
-        r"(?:[A-Z]\.?\s+)"           # "A ", "B " (appendix-style sections)
-        r"|(?:\d+\.?\s+)"            # "1 ", "2." (numbered sections)
-        r")"
-        r"[A-Z][A-Za-z]",            # followed by a capitalized word
+    page_number = re.compile(r"^(?:[-–—]\s*)?\d+(?:\s*[-–—])?$")
+    citation = re.compile(
+        r"(?i)^(?:\[\s*\d+|\d+[.)]?\s+[A-Z][a-z]+)|"
+        r"(?:\b(?:19|20)\d{2}[a-z]?\b|doi:|arxiv:|\bet al\.)"
     )
-
-    # Regex for standalone appendix-letter headings:
-    # Matches "A" alone on a line, followed by a descriptive title on the next line
-    # Common in academic papers: "A\nFactor Expression and Operator Library"
-    APPENDIX_LETTER_RE = re.compile(
-        r"(?m)^\s*([A-Z])\s*$"
+    other = re.compile(
+        r"(?i)^(?:\d+\.?\s+)?(?:conclusions?|discussion|limitations?|acknowledge?ments?|"
+        r"author contributions?|funding|data availability|about the authors?|致谢|结论|局限性)[:：]?$"
     )
-
+    section = "body"
     try:
-        total_pages = len(doc)
-        result["total_pages"] = total_pages
-
-        for page_index in range(total_pages):
-            page_no = page_index + 1
+        result["total_pages"] = len(doc)
+        for number, page in enumerate(doc, 1):
             try:
-                text = doc[page_index].get_text("text") or ""
+                lines = [line.strip() for line in page.get_text("text").splitlines()
+                         if line.strip() and not page_number.fullmatch(line.strip())]
             except Exception:
-                text = ""
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
-            head = "\n".join(lines[:10])
-
-            if REFERENCE_HEADING_RE.search(head):
-                sections.append(("references", page_no))
-            elif APPENDIX_HEADING_RE.search(head):
-                sections.append(("appendix", page_no))
-            elif _is_appendix_letter_heading(lines[:6], APPENDIX_LETTER_RE):
-                # Standalone letter heading (A, B, C...) followed by a title
-                sections.append(("appendix", page_no))
-            elif OTHER_SECTION_RE.search(head) and page_no > total_pages // 2:
-                # Only track "other" sections in the back half of the paper
-                # to avoid noise from intro/methodology sections
-                sections.append(("other_section", page_no))
+                continue
+            if not lines:
+                continue
+            # A numeric bibliography entry (e.g. "2 Taylor") is not a new section.
+            ref = next((i for i, line in enumerate(lines) if REFERENCE_HEADING_RE.match(line)), None)
+            appendix = next((i for i, line in enumerate(lines)
+                             if len(line) < 100 and APPENDIX_HEADING_RE.match(line)), None)
+            if appendix is None and section == "references" and _is_appendix_letter_heading(lines[:6], None):
+                appendix = 0
+            if ref is not None:
+                section = "references"
+            if appendix is not None and section in ("references", "appendix") and (ref is None or appendix > ref):
+                section = "appendix"
+                if appendix > 0:
+                    result["mixed_pages"].append(number)
+                    continue
+            if any(other.fullmatch(line) for line in lines[(ref + 1 if ref is not None else 0):]):
+                section = "body"
+                continue
+            if section == "appendix":
+                result["appendix_pages"].append(number)
+                if not keep_appendix_translated:
+                    result["reference_pages"].append(number)
+                continue
+            if section != "references":
+                continue
+            if ref is not None and ref > 0:
+                result["mixed_pages"].append(number)
+                continue
+            if ref == 0 or any(citation.search(line) for line in lines):
+                result["reference_pages"].append(number)
     finally:
         doc.close()
-
-    # Phase 2: Determine reference page range
-    ref_start = None
-    ref_end = None  # exclusive (first page NOT in the ref block)
-
-    for i, (sec_type, page_no) in enumerate(sections):
-        if sec_type == "references":
-            ref_start = page_no
-            # Look for the next non-reference section after this one
-            for j in range(i + 1, len(sections)):
-                next_type, next_page = sections[j]
-                if next_type != "references":
-                    ref_end = next_page  # appendix or other section starts here
-                    break
-            if ref_end is None:
-                # No section after References → ref block goes to end of document
-                ref_end = total_pages + 1
-            break  # only use the first References heading
-
-    if ref_start is None:
-        # No "References" heading found → don't skip anything
-        return result
-
-    reference_pages = set(range(ref_start, ref_end))
-    appendix_pages = set()
-
-    # Mark appendix pages (pages with appendix headings after references)
-    for sec_type, page_no in sections:
-        if sec_type == "appendix":
-            appendix_pages.add(page_no)
-
-    if keep_appendix_translated:
-        reference_pages.difference_update(appendix_pages)
-
-    result["reference_pages"] = sorted(reference_pages)
-    result["appendix_pages"] = sorted(appendix_pages)
     return result
 
 
@@ -977,19 +959,17 @@ def _extract_text_block_lines(block):
 
 
 def _is_title_page_overlay_candidate(text):
-    lower = str(text or "").lower()
-    if not lower or "@" in lower:
+    clean = _normalize_overlay_text(text)
+    if not clean or "@" in clean or _looks_like_person_name(clean) or ORG_KEYWORD_RE.search(clean):
         return False
-    if "attention is all you need" in lower:
+    if LICENSE_LINE_RE.search(clean) or "permission to" in clean.lower():
         return True
-    if LICENSE_LINE_RE.search(lower) or "permission to" in lower:
-        return True
-    return False
+    return (len(clean) <= 240 and _count_ascii_letters(clean) >= 12 and
+            len(clean.split()) >= 3 and _count_cjk_chars(clean) == 0)
 
 
 def _is_figure_overlay_page_text(text):
-    lower = str(text or "").lower()
-    return "<eos>" in lower or "<pad>" in lower
+    return bool(re.search(r"(?im)^\s*(?:fig(?:ure)?\.?|table)\s+\d+[a-z]?\s*[.:\-–]?", text or ""))
 
 
 def _should_translate_overlay_line(page_number, text, bbox, reference_pages, candidate_kind=None):
@@ -1030,78 +1010,62 @@ def _should_translate_overlay_line(page_number, text, bbox, reference_pages, can
 
 
 def _collect_overlay_candidates_for_page(page, page_number, reference_pages):
+    # Only translate self-contained text blocks. Do not join labels across
+    # columns, infer captions from token names, or edit a raster diagram.
+    if page_number in reference_pages:
+        return []
     candidates = []
-    if page_number == 1:
-        data = page.get_text("dict")
-        for block in data.get("blocks", []):
-            if block.get("type") != 0:
+    blocks = page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)["blocks"]
+    for block in blocks:
+        if block.get("type") != 0 or any(line.get("dir") != (1, 0) for line in block["lines"]):
+            continue
+        bbox = block["bbox"]
+        text = " ".join(_extract_text_block_lines(block))
+        if not text or len(text) > 440 or _count_cjk_chars(text) or not text.isascii():
+            continue
+        if _is_figure_overlay_page_text(text):
+            kind = "figure"
+        elif page_number == 1 and LICENSE_LINE_RE.search(text):
+            kind = "license"
+        elif page_number == 1 and bbox[1] < page.rect.height * 0.30:
+            sizes = [s["size"] for line in block["lines"] for s in line["spans"] if s.get("text", "").strip()]
+            if not sizes or min(sizes) < 13 or len(block["lines"]) > 4:
                 continue
-            bbox = block.get("bbox") or (0, 0, 0, 0)
-            if len(bbox) < 4 or float(bbox[1]) > 180:
-                continue
-            text = " ".join(_extract_text_block_lines(block))
-            kind = "title" if "attention is all you need" in text.lower() else "license"
-            if not _should_translate_overlay_line(page_number, text, bbox, reference_pages, kind):
-                continue
-            align = 1 if "attention is all you need" in text.lower() else 0
-            candidates.append({"text": text, "bbox": tuple(bbox), "align": align, "kind": kind})
-        return candidates
-
-    page_text = page.get_text("text") or ""
-    if not _is_figure_overlay_page_text(page_text):
-        return candidates
-
-    figure_words = []
-    page_height = float(page.rect.height or 0)
-    for word in page.get_text("words"):
-        if len(word) < 5:
+            kind = "title"
+        else:
             continue
-        x0, y0, x1, y1, text = word[:5]
-        normalized = _normalize_overlay_text(text)
-        if not normalized or normalized in {"<EOS>", "<pad>"}:
-            continue
-        if float(y1) > page_height * 0.82:
-            continue
-        if _count_ascii_letters(normalized) <= 0:
-            continue
-        figure_words.append(word)
-
-    for region in _group_overlay_words_into_regions(figure_words):
-        if not _should_translate_overlay_line(
-            page_number,
-            region["text"],
-            region["bbox"],
-            reference_pages,
-            "figure",
-        ):
-            continue
-        candidates.append({
-            "text": region["text"],
-            "bbox": region["bbox"],
-            "align": 0,
-            "kind": "figure",
-        })
+        if _should_translate_overlay_line(page_number, text, bbox, reference_pages, kind):
+            candidates.append({"text": text, "bbox": tuple(bbox), "align": int(kind == "title"), "kind": kind})
     return candidates
 
 
 def _find_overlay_fontfile(text):
-    if _count_cjk_chars(text) <= 0:
+    if text.isascii() or fitz is None:
         return None
-    for path in OVERLAY_FONT_CANDIDATES:
-        if path and os.path.exists(path):
-            return path
+    directory = Path.home() / ".cache" / "babeldoc" / "fonts"
+    names = ["NotoSans-Regular", "GoNotoKurrent-Regular"]
+    if re.search(r"[\u3040-\u30ff]", text):
+        names.insert(0, "SourceHanSansJP-Regular")
+    if re.search(r"[\uac00-\ud7af]", text):
+        names.insert(0, "SourceHanSansKR-Regular")
+    names.extend(("SourceHanSansCN-Regular", "SourceHanSansJP-Regular", "SourceHanSansKR-Regular"))
+    for path in [*(directory / f"{name}.ttf" for name in names), *OVERLAY_FONT_CANDIDATES]:
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            font = fitz.Font(fontfile=str(path))
+            if all(font.has_glyph(ord(c)) for c in set(text) if not c.isspace()):
+                return str(path)
+        except (RuntimeError, ValueError, OSError):
+            continue
     return None
 
 
 def _build_overlay_textbox_kwargs(translated_text):
     fontfile = _find_overlay_fontfile(translated_text)
-    kwargs = {"fontname": "helv"}
     if fontfile:
-        kwargs = {
-            "fontname": "aidea_overlay_font",
-            "fontfile": fontfile,
-        }
-    return kwargs
+        return {"fontname": "aidea_overlay_font", "fontfile": fontfile}
+    return {"fontname": "helv"}
 
 
 def _translate_overlay_text(proxy, model_id, source_lang, target_lang, text, cache, candidate_kind=None):
@@ -1145,14 +1109,33 @@ def _translate_overlay_text(proxy, model_id, source_lang, target_lang, text, cac
 def _paint_overlay_translation(page, bbox, translated_text, align=0):
     if not translated_text:
         return False
+    import unicodedata
+    if any(unicodedata.bidirectional(c) in ("AL", "R", "AN") for c in translated_text):
+        return False  # Do not paint RTL without shaping / a correct extraction map.
+    if next(page.annots(types=(fitz.PDF_ANNOT_REDACT,)), None) is not None:
+        return False  # Never apply somebody else's pending redactions.
+    target = fitz.Rect(bbox)
+    if any(target.intersects(link["from"]) for link in page.get_links()):
+        return False
+    if any(target.intersects(fitz.Rect(image["bbox"])) for image in page.get_image_info()):
+        return False
+    for word in page.get_text("words"):
+        word_rect = fitz.Rect(word[:4])
+        if word_rect.intersects(target) and (word_rect & target).get_area() < word_rect.get_area() * 0.85:
+            return False
     rect = fitz.Rect(bbox)
     rect.x0 -= 2
     rect.x1 += 2
     rect.y0 -= 1
     rect.y1 += 1
     font_kwargs = _build_overlay_textbox_kwargs(translated_text)
-    # Find a fitting font size on a scratch page before painting the white
-    # cover rect, so overflow never leaves a blank white hole on the PDF.
+    if not translated_text.isascii() and "fontfile" not in font_kwargs:
+        return False
+    if font_kwargs.get("fontfile"):
+        # Separate resources if a page uses more than one script.
+        import hashlib
+        font_kwargs["fontname"] += hashlib.sha256(font_kwargs["fontfile"].encode()).hexdigest()[:10]
+    # Check both fit and actual extractable glyphs before touching the page.
     fit_fontsize = None
     with fitz.open() as probe_doc:
         probe_page = probe_doc.new_page(
@@ -1171,12 +1154,17 @@ def _paint_overlay_translation(page, bbox, translated_text, align=0):
                 **font_kwargs,
             )
             if result >= 0:
+                def compact(s):
+                    return "".join(unicodedata.normalize("NFKC", s).split())
+                if compact(probe_page.get_text()) != compact(translated_text):
+                    return False
                 fit_fontsize = fontsize
                 break
             fontsize -= 0.5
     if fit_fontsize is None:
         return False
-    page.draw_rect(rect, color=(1, 1, 1), fill=(1, 1, 1), overlay=True)
+    page.add_redact_annot(target, fill=False, cross_out=False)
+    page.apply_redactions(images=0, graphics=0)
     result = page.insert_textbox(
         rect,
         translated_text,
@@ -1187,7 +1175,9 @@ def _paint_overlay_translation(page, bbox, translated_text, align=0):
         overlay=True,
         **font_kwargs,
     )
-    return result >= 0
+    if result < 0:
+        raise ValueError("Overlay did not fit. Keeping the previous PDF.")
+    return True
 
 
 def _collect_output_files(output_dir, pdf_path, baseline=None):
@@ -1280,7 +1270,9 @@ def _postprocess_mono_pdf(
 ):
     # This legacy residual-text overlay paints LTR and cannot supply the RTL
     # selection map. Never overlay it on top of the corrected Persian page.
-    if _is_persian_layout_target(target_lang) or fitz is None or proxy is None or not model_id:
+    if (str(source_lang).split("-")[0].lower() not in ("auto", "en") or
+            str(target_lang).split("-")[0].lower() in ("en", "ar", "fa", "he", "ur")
+            or fitz is None or proxy is None or not model_id):
         return 0
     doc = fitz.open(pdf_file)
     translation_cache = {}
@@ -1303,7 +1295,7 @@ def _postprocess_mono_pdf(
                     translation_cache,
                     candidate.get("kind"),
                 )
-                if not translated:
+                if not translated or translated.strip() == candidate["text"].strip():
                     continue
                 if _paint_overlay_translation(
                     page,
@@ -1312,10 +1304,9 @@ def _postprocess_mono_pdf(
                     align=candidate.get("align", 0),
                 ):
                     changed += 1
-                    log_line(
-                        f"Overlay translated page {page_number}: "
-                        f"{candidate['text'][:120]} -> {translated[:120]}"
-                    )
+                    log_line(f"Overlay translated page {page_number}.")
+                else:
+                    log_line(f"Overlay skipped on page {page_number}: glyphs or layout could not be verified.")
         if changed <= 0:
             return 0
         tmp_pdf = pdf_file + ".overlay.tmp"
@@ -1471,7 +1462,7 @@ def _http_post_json_with_retry(
                 else type(exc).__name__.lower()
             )
             print(
-                f"[AIdea] transient upstream error from {url}; retrying "
+                f"[AIdea] transient upstream error; retrying "
                 f"{attempt}/{max_attempts - 1} in {wait_sec:.2f}s "
                 f"category={error_category}",
                 file=sys.stderr,
@@ -2101,10 +2092,14 @@ _token_parameter_cache = OrderedDict()
 _token_parameter_lock = threading.Lock()
 
 
+class TokenBudgetConflict(ValueError):
+    """A local request error, safe to return without any provider data."""
+
+
 def _token_budget(payload):
     a, b = payload.get("max_tokens"), payload.get("max_completion_tokens")
     if a is not None and b is not None and a != b:
-        raise ValueError("Conflicting max_tokens and max_completion_tokens budgets")
+        raise TokenBudgetConflict("Conflicting max_tokens and max_completion_tokens budgets")
     value = a if a is not None else b
     if (isinstance(value, (int, float)) and not isinstance(value, bool)
             and float("-inf") < value < float("inf")):
@@ -2201,7 +2196,11 @@ class OAuthCompatProxyServer:
 
     CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 
-    def __init__(self, proxy_cfg, debug_log=None, debug_enabled=False, auth_token=None):
+    def __init__(self, proxy_cfg, debug_log=None, debug_enabled=False, auth_token=None,
+                 *, workers=1, cache=None):
+        self._slots = threading.BoundedSemaphore(max(1, int(workers)))
+        self._cache = cache
+        self._incomplete = None
         # When set, every request must present this bearer token. The proxy
         # spends the user's credentials, so other local processes must not
         # be able to use it just by finding the port.
@@ -2363,7 +2362,7 @@ class OAuthCompatProxyServer:
                     raw = self.rfile.read(length) if length > 0 else b"{}"
                     payload = json.loads(raw.decode("utf-8", errors="replace"))
                     model = str(payload.get("model", "")).strip() or "unknown-model"
-                    text = parent.handle_chat_completion(payload)
+                    text = parent._engine_request(payload)
                     stream = bool(payload.get("stream"))
                     if stream:
                         self.send_response(200)
@@ -2405,8 +2404,80 @@ class OAuthCompatProxyServer:
             self.thread.join(timeout=2)
         self.thread = None
 
+    def ensure_complete(self):
+        with self._state_lock:
+            if self._incomplete:
+                raise IncompleteTranslation(self._incomplete)
+
+    def _engine_request(self, payload):
+        """Only failures handed back to the engine invalidate the PDF.
+
+        The adapter can negotiate capabilities and retry *before* this boundary.
+        Once the engine sees an error it may replace a paragraph with source
+        text, return success, and omit the error from its progress report.
+        """
+        try:
+            return self.handle_chat_completion(payload)
+        except TokenBudgetConflict:
+            # Rejected locally, but the engine can still hide the failed
+            # segment just as it can hide a provider-side error.
+            with self._state_lock:
+                self._incomplete = self._incomplete or "token_budget_conflict"
+            raise
+        except IncompleteTranslation:
+            raise
+        except Exception as exc:
+            status = _extract_http_status_code(exc)
+            if status and 400 <= status <= 599:
+                reason = f"HTTP {status}"
+            elif isinstance(exc, OSError) or _is_retryable_transport_error(exc):
+                reason = "NetworkError"
+            else:
+                reason = "provider_error"
+            with self._state_lock:
+                self._incomplete = self._incomplete or reason
+            # Do not pass the endpoint, query parameters, or response body
+            # through the SDK to engine logs or persisted queue preferences.
+            raise RuntimeError(f"Translation request failed ({reason})") from None
+
     def handle_chat_completion(self, payload):
-        _token_budget(payload)  # Reject contradictory budgets before dispatch.
+        budget = _token_budget(payload)
+        with self._slots:
+            self.ensure_complete()
+            if self._cache is not None:
+                cached = self._cache.get(payload)
+                if cached is not None:
+                    return cached
+            try:
+                request = payload
+                try:
+                    text = self._dispatch(request)
+                except IncompleteTranslation as exc:
+                    # Retry explicit output limits once when we can increase
+                    # a real budget. Never repeat a refusal or a filtered call.
+                    if (exc.reason != "length" or not budget or not 0 < budget < 8192
+                            or self.proxy_cfg.get("provider") == "openai-codex"):
+                        raise
+                    request = dict(payload)
+                    for field in ("max_tokens", "max_completion_tokens"):
+                        if field in request:
+                            request[field] = min(int(budget * 2), 8192)
+                    text = self._dispatch(request)
+                validate_segment(text, payload)
+            except IncompleteTranslation as exc:
+                # The engine may fall back to the original text and still exit 0.
+                # Retain this failure until the main thread verifies publication.
+                with self._state_lock:
+                    self._incomplete = self._incomplete or exc.reason
+                raise
+            if self._cache is not None:
+                try:
+                    self._cache.put(payload, text)
+                except OSError:
+                    self._debug("Checkpoint unavailable. Resuming may repeat this segment.")
+            return text
+
+    def _dispatch(self, payload):
         provider = str(self.proxy_cfg.get("provider", "")).strip()
         if provider == "openai-compatible":
             return self._forward_openai_compatible(payload)
@@ -2494,10 +2565,7 @@ class OAuthCompatProxyServer:
             f"{base_url}/chat/completions", request_payload, headers,
             minimax_key=capability_key, reasoning_wire=wire,
         )
-        try:
-            data = json.loads(raw)
-        except Exception:
-            data = {}
+        data = checked_json(raw)
         normalized_output = self._normalize_provider_output(
             _extract_openai_chat_text(data)
         )
@@ -2596,13 +2664,9 @@ class OAuthCompatProxyServer:
             # unrelated 400 must not drop the effort for the rest of the task.
             with self._state_lock:
                 self._codex_reasoning_rejected = True
-        text = _extract_codex_output_text_from_sse(raw)
-        if not text.strip():
-            try:
-                data = json.loads(raw)
-            except Exception:
-                data = {}
-            text = _extract_codex_output_text(data)
+        text = checked_responses(
+            raw, _extract_codex_output_text, _extract_codex_output_text_from_sse,
+        )
         normalized_output = self._normalize_provider_output(text)
         text = normalized_output["text"]
         if request_json_mode:
@@ -2664,10 +2728,7 @@ class OAuthCompatProxyServer:
                 headers,
                 timeout=300,
             )
-            try:
-                data = json.loads(raw)
-            except Exception:
-                data = {}
+            data = checked_json(raw)
             normalized_output = self._normalize_provider_output(
                 _extract_anthropic_text(data)
             )
@@ -2698,10 +2759,7 @@ class OAuthCompatProxyServer:
                 req_body,
                 headers,
             )
-            try:
-                data = json.loads(raw)
-            except Exception:
-                data = {}
+            data = checked_json(raw)
             normalized_output = self._normalize_provider_output(
                 _extract_openai_chat_text(data)
             )
@@ -2738,10 +2796,7 @@ class OAuthCompatProxyServer:
             headers,
             timeout=300,
         )
-        try:
-            data = json.loads(raw)
-        except Exception:
-            data = {}
+        data = checked_json(raw)
         normalized_output = self._normalize_provider_output(
             _extract_codex_output_text(data)
         )
@@ -2821,6 +2876,12 @@ def main():
     except OSError:
         pass
 
+    # Set only proxy keys in this child, never in the Zotero process.
+    for name, value in (task.pop("childProxy", {}) or {}).items():
+        if name.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
+            os.environ[name] = str(value)
+    os.environ.update(_ensure_loopback_no_proxy(dict(os.environ)))
+
     # Lead our own process group so the plugin can stop the bridge together
     # with the translation engine and its workers (POSIX only).
     if hasattr(os, "setsid"):
@@ -2838,7 +2899,7 @@ def main():
     source_lang = task.get("sourceLang", "en")
     target_lang = task.get("targetLang", "zh-CN")
     qps = task.get("qps", 10)
-    pool_max_worker = int(task.get("poolMaxWorker", 1) or 1)
+    pool_max_worker = max(1, int(task.get("poolMaxWorker", 1) or 1))
     no_dual = _as_bool(task.get("noDual", False))
     no_mono = _as_bool(task.get("noMono", False))
     no_watermark = _as_bool(task.get("noWatermark", True), True)
@@ -2930,8 +2991,17 @@ def main():
             _use_per_page_ocr(config_file)
 
         if isinstance(oauth_proxy_cfg, dict):
+            cache = None
+            checkpoint_dir = task.get("segmentCacheDir")
+            if checkpoint_dir:
+                try:
+                    cache = SegmentCache(checkpoint_dir, task)
+                except OSError:
+                    log_line("Checkpoint directory unavailable. Resuming may repeat completed segments.")
             proxy = OAuthCompatProxyServer(
                 oauth_proxy_cfg,
+                workers=pool_max_worker,
+                cache=cache,
                 debug_log=log_line,
                 debug_enabled=oauth_proxy_debug,
                 auth_token=secrets.token_urlsafe(32),
@@ -2974,6 +3044,8 @@ def main():
             total_pages = int(policy.get("total_pages") or 0)
             reference_pages = [int(p) for p in policy.get("reference_pages", [])]
             appendix_pages = [int(p) for p in policy.get("appendix_pages", [])]
+            if policy.get("mixed_pages"):
+                log_line("Mixed body/reference pages retained: " + build_pages_spec(policy["mixed_pages"]))
             if reference_policy_debug:
                 print(
                     f"[aidea_bridge] Reference policy: refs={reference_pages} "
@@ -3058,8 +3130,11 @@ def main():
             cmd.extend(["--primary-font-family", font_family])
         if not rust and selected_pages_spec:
             cmd.extend(["--pages", selected_pages_spec])
-        if pool_max_worker and pool_max_worker > 1:
-            cmd.extend(["--pool-max-worker", str(pool_max_worker)])
+        cmd.extend([
+            "--pool-max-workers", str(pool_max_worker),
+            "--term-pool-max-workers", str(pool_max_worker),
+            "--ignore-cache",
+        ])
         passes = []
         if rust:
             from aidea_pdf_pipeline import assemble_outputs, translation_partitions
@@ -3097,13 +3172,6 @@ def main():
         tail_lines = deque(maxlen=80)
         errors = _EngineErrors()
         persian_pages = {}
-        warning_stats = {
-            "sameAsInput": 0,
-            "lengthMismatch": 0,
-            "editDistanceSmall": 0,
-            "fallbackToSimple": 0,
-            "other": 0,
-        }
         translation_stats = {}
         last_write_time = 0
         WRITE_THROTTLE_SEC = 0.8  # min interval between progress writes
@@ -3161,9 +3229,6 @@ def main():
                         page_no, replaced, skipped = map(int, marker.groups())
                         persian_pages[page_no] = (replaced, skipped)
                     continue
-                warning_key = _categorize_warning_line(line)
-                if warning_key:
-                    warning_stats[warning_key] = warning_stats.get(warning_key, 0) + 1
 
                 stats_match = TRANSLATION_STATS_RE.search(line)
                 if stats_match:
@@ -3231,6 +3296,8 @@ def main():
                         last_write_time = now
 
             returncode = proc.wait()
+            if proxy is not None:
+                proxy.ensure_complete()
             if returncode:
                 break
             for name, count in pass_stats.items():
@@ -3266,9 +3333,7 @@ def main():
                 write_progress(progress_file, no_output_data)
                 sys.exit(1)
 
-            nonzero_warning_stats = {
-                key: value for key, value in warning_stats.items() if value
-            }
+            nonzero_warning_stats = errors.warning_stats
             warning_count = sum(nonzero_warning_stats.values())
             write_progress(progress_file, make_progress(
                 "running", 97, "Finalizing translated PDF...",
@@ -3364,19 +3429,38 @@ def main():
                         continue
                     if updated:
                         log_line(f"Restored Unicode mappings for {updated} TeX delimiter font(s) in {fn}.")
-            if rust:
-                from aidea_pdf_pipeline import publish_outputs
-                if no_mono:
-                    output_files = [name for name in output_files if ".mono." not in name]
-                publish_outputs(
-                    [Path(result_dir) / name for name in output_files]
-                    + list(Path(result_dir).glob("*.glossary.csv")),
-                    output_dir,
+            if proxy is not None:
+                proxy.ensure_complete()
+            from aidea_pdf_pipeline import finalize_output, publish_outputs
+            if no_mono:
+                output_files = [name for name in output_files if ".mono." not in name]
+            for kind, required in (("mono", not no_mono), ("dual", not no_dual)):
+                count = sum(fn.lower().endswith(f".{kind}.pdf") for fn in output_files)
+                if count != int(required):
+                    raise ValueError(f"Missing or unexpected {kind} PDF artifact")
+            receipts = {}
+            for name in output_files:
+                receipts[name] = finalize_output(
+                    engine_input, Path(result_dir) / name, dual=name.lower().endswith(".dual.pdf"),
+                    alternating=dual_mode == "TB", translated_first=trans_first, log=log_line,
                 )
+            artifacts = [Path(result_dir) / name for name in output_files]
+            if save_glossary and not disable_glossary:
+                import hashlib
+                for glossary in Path(result_dir).glob("*.glossary.csv"):
+                    if glossary.is_symlink() or not glossary.is_file() or not glossary.stat().st_size:
+                        continue
+                    with glossary.open("rb") as data:
+                        receipts[glossary.name] = {
+                            "size": glossary.stat().st_size,
+                            "sha256": hashlib.file_digest(data, "sha256").hexdigest(),
+                        }
+                    artifacts.append(glossary)
+            if rust:
+                publish_outputs(artifacts, output_dir)
             done_data = make_progress(
-                "done", 100, "Translation complete", outputFiles=output_files,
-                logFile=log_file,
-                stage="done",
+                "done", 100, "Translation complete", outputFiles=[p.name for p in artifacts],
+                outputReceipts=receipts, logFile=log_file, stage="done",
             )
             if _is_persian_layout_target(target_lang):
                 corrected = sum(row[0] for row in persian_pages.values())
@@ -3419,6 +3503,13 @@ def main():
                 stage="error",
             ))
             sys.exit(returncode)
+    except IncompleteTranslation as err:
+        log_line(str(err))
+        write_progress(progress_file, make_progress(
+            "error", 0, str(err), error="incomplete_translation",
+            errorDetail=err.reason, logFile=log_file, stage="error",
+        ))
+        sys.exit(1)
     except Exception as err:
         err_text = _sanitize_log_line(f"{type(err).__name__}: {err}")
         log_line(f"Unhandled error: {err_text}")

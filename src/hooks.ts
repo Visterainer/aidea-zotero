@@ -1,3 +1,8 @@
+import { removePanelFontShortcuts } from "./modules/contextPanel/panelFontShortcuts";
+import {
+  registerPaperSearchObserver,
+  shutdownPaperSearch,
+} from "./modules/contextPanel/paperSearch";
 import { initLocale } from "./utils/locale";
 import { config } from "../package.json";
 import {
@@ -23,7 +28,6 @@ import {
 } from "./utils/attachmentRefStore";
 import { initSelectionTranslateCacheStore } from "./utils/selectionTranslateCacheStore";
 import { createZToolkit } from "./utils/ztoolkit";
-import { ensureZoteroProxyFromSystem } from "./utils/oauthCli";
 import { migrateRemovedGeminiOAuth } from "./utils/oauthMigrations";
 import {
   maybeShowUpdateNotice,
@@ -69,6 +73,7 @@ async function onStartup() {
   ]);
 
   initLocale();
+  registerPaperSearchObserver();
 
   try {
     if (migrateRemovedGeminiOAuth())
@@ -77,13 +82,6 @@ async function onStartup() {
       );
   } catch (err) {
     ztoolkit.log("LLM: Gemini OAuth migration failed", err);
-  }
-
-  // Auto-detect system proxy and apply to Gecko so fetch() works with chatgpt.com etc.
-  try {
-    await ensureZoteroProxyFromSystem();
-  } catch (err) {
-    ztoolkit.log("LLM: Failed to apply system proxy", err);
   }
 
   try {
@@ -200,6 +198,7 @@ function registerPrefsPane() {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
+  removePanelFontShortcuts(win.document);
   closeUpdateNotice(win);
   unregisterOAuthEnvUpdateSchedulerWindow(win);
   removeLibraryPanel(win);
@@ -213,6 +212,8 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 function onShutdown(): void {
+  shutdownPaperSearch();
+  removePanelFontShortcuts();
   try {
     for (const win of Zotero.getMainWindows()) {
       try {

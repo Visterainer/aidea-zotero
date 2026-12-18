@@ -81,11 +81,13 @@ export interface ResolvedTranslationCredentials {
 export async function resolveTranslationCredentials(
   modelName: string,
   providerId?: string,
+  routeStamp?: string,
 ): Promise<ResolvedTranslationCredentials> {
   const { resolveModelCredentialsOrThrow } = await import("./modelResolver");
   const creds = await resolveModelCredentialsOrThrow(
     modelName,
     providerId || undefined,
+    routeStamp,
   );
   const authMode = creds.oauthProxy
     ? creds.oauthProxy.provider === "openai-compatible"
@@ -188,10 +190,12 @@ export function isTranslationRunning(): boolean {
 /* ── One job from start to finish ── */
 
 export interface TranslationJobRequest {
+  segmentCacheDir?: string;
   pdfPath: string;
   outputDir: string;
   modelName: string;
   providerId?: string;
+  routeStamp?: string;
   options: SavedTranslateOptions;
 }
 
@@ -284,6 +288,7 @@ export function startTranslationJob(
       resolved = await deps.resolveCredentials(
         request.modelName,
         request.providerId,
+        request.routeStamp,
       );
     } catch (err) {
       return blocked("credentials", errorText(err));
@@ -321,12 +326,17 @@ export function startTranslationJob(
     if (cancelled) return { status: "cancelled" };
 
     await controller.start(
-      buildTranslateParams({
-        pdfPath: request.pdfPath,
-        outputDir: request.outputDir,
-        modelId: resolved.creds.modelId,
-        options: request.options,
-      }),
+      {
+        ...buildTranslateParams({
+          pdfPath: request.pdfPath,
+          outputDir: request.outputDir,
+          modelId: resolved.creds.modelId,
+          options: request.options,
+        }),
+        ...(request.segmentCacheDir
+          ? { segmentCacheDir: request.segmentCacheDir }
+          : {}),
+      },
       resolved.creds,
     );
     if (cancelled) return { status: "cancelled" };

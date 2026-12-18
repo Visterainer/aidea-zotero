@@ -1,3 +1,9 @@
+import { bindComposeDraft } from "../src/modules/contextPanel/setupHandlers/controllers/composeDraftController";
+import { selectedFileAttachmentCache } from "../src/modules/contextPanel/state";
+import {
+  retainAttachmentFiles,
+  reconcileConversationAttachmentRefs,
+} from "../src/utils/attachmentRefStore";
 import { assert } from "chai";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import {
@@ -31,7 +37,11 @@ describe("attachment blob GC interleavings (SQLite)", function () {
   let inTransaction: boolean;
   let failCommit: boolean;
 
+  let priorServices: unknown;
+
   beforeEach(function () {
+    priorServices = globals.Services;
+    globals.Services = { prefs: { getChildList: () => [] } };
     db = new DatabaseSync(":memory:");
     // Init promises are process-wide, while each test uses a fresh database.
     db.exec(`CREATE TABLE ${blobs} (hash TEXT PRIMARY KEY, path TEXT UNIQUE, size_bytes INTEGER, created_at INTEGER);
@@ -83,6 +93,7 @@ describe("attachment blob GC interleavings (SQLite)", function () {
     globals.IOUtils = {
       makeDirectory: async () => {},
       exists: async (path: string) => files.has(path),
+      read: async (path: string) => files.get(path)!,
       write: async (path: string, data: Uint8Array) => files.set(path, data),
       remove: async (path: string) => {
         if (beforeUnlink) await beforeUnlink();
@@ -92,6 +103,7 @@ describe("attachment blob GC interleavings (SQLite)", function () {
   });
 
   afterEach(function () {
+    globals.Services = priorServices;
     globals.Zotero = previousZotero;
     globals.IOUtils = previousIO;
     db.close();
@@ -104,6 +116,130 @@ describe("attachment blob GC interleavings (SQLite)", function () {
     );
     return blob;
   }
+
+  it("fails closed if closed drafts cannot be enumerated", async function () {
+    const { storedPath } = await expiredBlob();
+    globals.Services = { prefs: {} };
+    const message = await gc(grace).then(
+      () => "invalid success",
+      (err) => err.message,
+    );
+    assert.include(message, "Cannot enumerate");
+    assert.isTrue(files.has(storedPath));
+    globals.Services = { prefs: { getChildList: () => ["invalid"] } };
+    globals.Zotero.Prefs = { get: () => "{invalid" };
+    assert.equal(
+      await gc(grace).then(
+        () => false,
+        () => true,
+      ),
+      true,
+    );
+    assert.isTrue(files.has(storedPath));
+  });
+
+  it("retains an expired draft through restart, sharing and an in-flight request", async function () {
+    const { contentHash, storedPath } = await expiredBlob();
+    const prefs = new Map<string, string>();
+    const old = { Cc: globals.Cc, Ci: globals.Ci, Services: globals.Services };
+    globals.Services = undefined;
+    globals.Zotero.Prefs = {
+      get: (k: string) => prefs.get(k),
+      set: (k: string, v: string) => prefs.set(k, v),
+      clear: (k: string) => prefs.delete(k),
+    };
+    globals.Cc = {
+      "@mozilla.org/preferences-service;1": {
+        getService: () => ({
+          getChildList: (prefix: string) =>
+            [...prefs.keys()].filter((k) => k.startsWith(prefix)),
+        }),
+      },
+    };
+    globals.Ci = {};
+    const file = {
+      id: "one",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      category: "text" as const,
+      textContent: "DRAFT_CONTENT",
+      contentHash,
+      storedPath,
+      sizeBytes: 3,
+    };
+    const props = (id: number) => ({
+      getItemId: () => id,
+      getKey: () => id,
+      inputBox: Object.assign(new EventTarget(), {
+        value: "",
+      }) as HTMLTextAreaElement,
+      refreshAfterClear() {},
+    });
+    try {
+      for (const id of [998, 999]) {
+        selectedFileAttachmentCache.set(id, [file]);
+        const a = bindComposeDraft(props(id));
+        a.scheduleComposeStateSave();
+        a.dispose();
+        selectedFileAttachmentCache.delete(id);
+      }
+      await gc(grace);
+      for (const id of [998, 999]) {
+        assert.isTrue(files.has(storedPath));
+        const b = bindComposeDraft(props(id));
+        assert.equal(
+          selectedFileAttachmentCache.get(id)?.[0].storedPath,
+          storedPath,
+        );
+        b.clearComposeState();
+        b.dispose();
+        await gc(grace);
+        assert.isTrue(files.has(storedPath));
+        selectedFileAttachmentCache.delete(id);
+      }
+      const release = retainAttachmentFiles([file]);
+      await gc(grace);
+      assert.isTrue(files.has(storedPath));
+      release();
+      await gc(grace);
+      assert.isFalse(files.has(storedPath));
+    } finally {
+      Object.assign(globals, old);
+      selectedFileAttachmentCache.delete(998);
+      selectedFileAttachmentCache.delete(999);
+    }
+  });
+
+  it("scopes lookup to one conversation and writes only changes in one transaction", async function () {
+    const { storedPath } = await expiredBlob();
+    const insert = db.prepare(`INSERT INTO ${messages} VALUES (?,?)`);
+    const json = JSON.stringify([{ storedPath }]);
+    for (let k = 1; k <= 1000; k++)
+      for (let i = 0; i < 10; i++)
+        insert.run(k, i === 1 && k % 10 === 0 ? json : "[]");
+    let read = 0,
+      writes = 0;
+    const api = globals.Zotero.DB;
+    const { queryAsync, executeTransaction } = api;
+    api.queryAsync = async (sql: string, args: SQLInputValue[]) => {
+      const rows = await queryAsync(sql, args);
+      if (sql.includes("attachments_json FROM")) read += rows.length;
+      return rows;
+    };
+    api.executeTransaction = (fn: () => Promise<void>) => {
+      writes++;
+      return executeTransaction(fn);
+    };
+    await reconcileConversationAttachmentRefs([10]);
+    assert.equal(writes, 1);
+    assert.isAtMost(read, 2);
+    await reconcileConversationAttachmentRefs();
+    assert.equal(writes, 2);
+    assert.equal(db.prepare(`SELECT count(*) AS n FROM ${refs}`).get()?.n, 100);
+    await reconcileConversationAttachmentRefs();
+    assert.equal(writes, 2);
+    assert.isBelow(read, 310);
+  });
 
   for (const action of [
     "upload",
@@ -143,6 +279,50 @@ describe("attachment blob GC interleavings (SQLite)", function () {
       );
     });
   }
+
+  it("repairs changed content under its original hash without touching a stale external path", async function () {
+    const { contentHash, storedPath } = await expiredBlob();
+    const changed = new Uint8Array([1, 6, 3]);
+    files.set(storedPath, changed);
+    const failure = await ensureAttachmentBlobFromPath(
+      storedPath,
+      "draft.txt",
+    ).then(
+      () => "ok",
+      (e: Error) => e.message,
+    );
+    assert.include(failure, "changed");
+    const fixed = await persistAttachmentBlob("again.txt", bytes);
+    assert.equal(fixed.storedPath, storedPath);
+    assert.deepEqual(files.get(storedPath), bytes);
+    const external = "/outside/another-library.txt";
+    files.set(external, changed);
+    db.prepare(`UPDATE ${blobs} SET path=? WHERE hash=?`).run(
+      external,
+      contentHash,
+    );
+    const next = await persistAttachmentBlob("another.txt", bytes);
+    assert.notEqual(next.storedPath, external);
+    assert.deepEqual(files.get(external), changed);
+    assert.deepEqual(files.get(next.storedPath), bytes);
+  });
+
+  it("does not replace a private file through a symbolic link", async function () {
+    const { storedPath } = await expiredBlob();
+    globals.Zotero.File = {
+      pathToFile: (path: string) => ({
+        exists: () => true,
+        isSymlink: () => path === storedPath,
+      }),
+    };
+    const failure = await persistAttachmentBlob("copy.txt", bytes).then(
+      () => "ok",
+      (e: Error) => e.message,
+    );
+    assert.include(failure, "Invalid attachment storage location");
+    await gc(grace);
+    assert.deepEqual(files.get(storedPath), bytes);
+  });
 
   it("skips a writer between its file check and its age refresh", async function () {
     const { storedPath } = await expiredBlob();

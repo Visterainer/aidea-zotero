@@ -12,6 +12,7 @@ import {
   type TranslationOutputKind,
 } from "./translationAttachment";
 
+import type { OutputReceipts } from "./types";
 export type { TranslationOutputKind } from "./translationAttachment";
 
 export interface OutputCell {
@@ -33,6 +34,8 @@ export interface OutputPlan {
   sourceKey: string;
   pdfPath: string;
   sourceStamp?: string;
+  /** Final bridge receipts survive a restart. Paths are never taken from these records. */
+  receipts?: OutputReceipts;
   targetLang: string;
   kinds: TranslationOutputKind[];
   output: DeliveryTarget;
@@ -71,7 +74,21 @@ function manifestByKind(
   required: Iterable<TranslationOutputKind>,
 ): Map<TranslationOutputKind, string> {
   const byKind = new Map<TranslationOutputKind, string>();
+  let glossary = false;
   for (const path of files) {
+    if (isGlossary(path)) {
+      if (
+        glossary ||
+        !files.some(
+          (pdf) =>
+            pdf.replace(/\.(?:mono|dual)\.pdf$/i, ".glossary.csv") === path &&
+            !isGlossary(pdf),
+        )
+      )
+        throw new Error("Unexpected or duplicate glossary");
+      glossary = true;
+      continue;
+    }
     const kind = matchTranslationOutput(path, plan.pdfPath, plan.targetLang);
     if (!kind || !plan.generateKinds.includes(kind) || byKind.has(kind))
       throw new Error(`Unexpected or duplicate engine output: ${path}`);
@@ -130,7 +147,8 @@ async function pdfStamp(
     if (Zotero.File.pathToFile(path).isSymlink())
       throw new Error(`Refusing symbolic-link PDF: ${path}`);
     const info = await IOUtils.stat(path);
-    if (info.type !== "regular") throw new Error(`Not a regular PDF: ${path}`);
+    if (info.type !== "regular" || typeof info.size !== "number")
+      throw new Error(`Not a regular PDF: ${path}`);
     // Read a small prefix, not the whole document. Stat alone counts broken,
     // placeholder or unreadable files as already translated.
     const bytes = await IOUtils.read(path, { maxBytes: 1024 });
@@ -141,13 +159,124 @@ async function pdfStamp(
       prefix === reservation
     )
       return undefined;
+    const reject = () => new Error(`Not a readable PDF: ${path}`);
     if (prefix.startsWith(MARKER_PREFIX) || !/%PDF-\d\.\d/.test(prefix))
-      throw new Error(`Not a readable PDF: ${path}`);
-    return `${info.size}:${info.lastModified}:${info.creationTime ?? ""}`;
+      throw reject();
+    const tail =
+      info.size <= bytes.length
+        ? prefix
+        : String.fromCharCode(
+            ...(await IOUtils.read(path, {
+              offset: Math.max(0, info.size - 8192),
+              maxBytes: 8192,
+            })),
+          );
+    const end = /startxref\s+(\d+)\s+%%EOF[\s\0]*$/.exec(tail);
+    if (!end || Number(end[1]) <= 0 || Number(end[1]) >= info.size)
+      throw reject();
+    const offset = Number(end[1]);
+    const xref =
+      offset < bytes.length - 16
+        ? prefix.slice(offset)
+        : String.fromCharCode(
+            ...(await IOUtils.read(path, { offset, maxBytes: 64 })),
+          );
+    if (!/^(?:xref\b|\d+\s+\d+\s+obj\b)/.test(xref)) throw reject();
+    // IOUtils hashes in native code without loading a book into the UI process.
+    const digest = await IOUtils.computeHexDigest(path, "sha256");
+    const after = await IOUtils.stat(path);
+    if (
+      after.size !== info.size ||
+      after.lastModified !== info.lastModified ||
+      Zotero.File.pathToFile(path).isSymlink()
+    )
+      throw new Error(`PDF changed during verification: ${path}`);
+    return `${info.size}:${info.lastModified}:${info.creationTime ?? ""}:${digest}`;
   } catch (err) {
     if (missing(err)) return undefined;
     throw err;
   }
+}
+
+function isGlossary(path: string): boolean {
+  return /\.glossary\.csv$/i.test(path);
+}
+function digest(stamp?: string): string | undefined {
+  return stamp?.match(/:([a-f0-9]{64})$/)?.[1];
+}
+
+export async function verifyPinnedCopy(plan: OutputPlan, copy: string) {
+  const hash = digest(plan.sourceStamp);
+  if (!hash || digest(await pdfStamp(copy)) !== hash)
+    throw new Error("The source PDF changed while making the private copy");
+}
+
+function artifactReceipt(plan: OutputPlan, file: string) {
+  if (!plan.receipts) return;
+  const name = fileBaseName(file);
+  const value = plan.receipts[name];
+  if (
+    !value ||
+    !Number.isSafeInteger(value.size) ||
+    value.size <= 0 ||
+    !/^[0-9a-f]{64}$/.test(value.sha256) ||
+    (!isGlossary(file) &&
+      (!Number.isSafeInteger(value.pages) || !value.pages || value.pages < 1))
+  )
+    throw new Error(`Missing or invalid output receipt: ${name}`);
+  return value;
+}
+
+async function deliverGlossary(plan: OutputPlan, file: string, token: string) {
+  const expected = artifactReceipt(plan, file);
+  const info = await IOUtils.stat(absolute(file));
+  if (
+    !expected ||
+    info.type !== "regular" ||
+    info.size !== expected.size ||
+    info.size > 16 * 1024 * 1024 ||
+    Zotero.File.pathToFile(file).isSymlink()
+  )
+    throw new Error("Cannot verify glossary; retained for inspection");
+  const bytes = await IOUtils.read(file, { maxBytes: expected.size + 1 });
+  const hash = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)),
+    ),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+  if (hash !== expected.sha256)
+    throw new Error("Glossary changed after generation");
+  let folder = plan.output.saveDir;
+  if (!folder) {
+    folder = PathUtils.join(
+      PathUtils.profileDir,
+      "aidea-translation-glossaries",
+    );
+    await IOUtils.makeDirectory(folder, {
+      permissions: 0o700,
+      ignoreExisting: true,
+    });
+    if (Zotero.File.pathToFile(folder).isSymlink())
+      throw new Error("Invalid glossary directory");
+  }
+  const dir = await directory(folder, true);
+  const name = managedName(token, "folder", plan.targetLang, "mono").replace(
+    /\.pdf$/i,
+    "",
+  );
+  const path = PathUtils.join(dir, `${name}-${hash.slice(0, 12)}.glossary.csv`);
+  try {
+    await IOUtils.write(path, bytes, { mode: "create", flush: true });
+  } catch (err) {
+    if (!(await IOUtils.exists(path))) throw err;
+  }
+  if (
+    Zotero.File.pathToFile(path).isSymlink() ||
+    (await IOUtils.computeHexDigest(path, "sha256")) !== hash
+  )
+    throw new Error(`Glossary conflict: ${path}`);
+  return path;
 }
 
 async function directory(path: string, writable: boolean): Promise<string> {
@@ -630,6 +759,7 @@ async function installPdf(
   path: string,
   replace: boolean,
   marker: string | undefined,
+  expectedDigest: string,
   beforeCommit: () => Promise<boolean>,
 ): Promise<boolean> {
   const parent = PathUtils.parent(path)!;
@@ -641,7 +771,8 @@ async function installPdf(
   const temp = PathUtils.join(stage, "output.pdf");
   try {
     await IOUtils.copy(file, temp, { noOverwrite: true });
-    if (!(await pdfStamp(temp))) throw new Error(`Cannot stage ${file}`);
+    if (digest(await pdfStamp(temp)) !== expectedDigest)
+      throw new Error(`Cannot stage verified PDF: ${file}`);
     if (!(await beforeCommit())) return false;
     return await commitStagedPdf(temp, path, replace, marker);
   } finally {
@@ -722,6 +853,7 @@ async function publish(
     if (!now.exists || canReplace(old, now)) required.add(old.kind);
   }
   const byKind = manifestByKind(plan, files, required);
+  const expectedHashes = new Map<TranslationOutputKind, string>();
   // Verify *all* still-needed formats before changing even the first cell.
   // A retry can omit a format already satisfied on disk, even without a receipt
   // (e.g. the process died after rename). Per-cell checks below still run live.
@@ -731,11 +863,49 @@ async function publish(
       fresh.cells.some((c) => c.path && canonical(c.path) === canonical(path))
     )
       throw new Error(`Engine output is not staged: ${path}`);
-    if (!(await pdfStamp(path))) {
+    const stamp = await pdfStamp(path);
+    const receipt = artifactReceipt(plan, path);
+    const hash = digest(stamp);
+    if (!hash) {
       if (required.has(kind))
         throw new Error(`Missing staged ${kind} translation: ${path}`);
       byKind.delete(kind);
+    } else {
+      if (
+        receipt &&
+        (receipt.sha256 !== hash || !stamp?.startsWith(`${receipt.size}:`))
+      )
+        throw new Error(`Staged PDF changed after generation: ${path}`);
+      expectedHashes.set(kind, hash);
     }
+  }
+  // A changed path can only stand in for a lost receipt if its bytes agree.
+  const verifyChange = (old: OutputCell, now: OutputCell) => {
+    if (
+      old.exists &&
+      !plan.overwrite &&
+      old.id !== makeCell(oldOwner(old), lang, now).id
+    )
+      throw new Error("An existing translation changed since inspection");
+    if (
+      now.exists &&
+      (!old.exists || plan.overwrite) &&
+      !canReplace(old, now) &&
+      !completed.includes(old.id) &&
+      (!expectedHashes.get(old.kind) ||
+        digest(now.stamp) !== expectedHashes.get(old.kind))
+    )
+      throw new Error(
+        `Translation conflict; output changed since inspection: ${now.path}`,
+      );
+  };
+  for (const old of plan.cells) {
+    verifyChange(
+      old,
+      fresh.cells.find(
+        (c) => c.kind === old.kind && c.destination === old.destination,
+      )!,
+    );
   }
   const itemIDs: number[] = [],
     savedFiles: string[] = [];
@@ -758,6 +928,9 @@ async function publish(
       return checkLive(old, justThis.cells[0]);
     };
     let cell = await liveCell();
+    verifyChange(old, cell);
+    const expectedHash = expectedHashes.get(old.kind);
+    const alreadyFiled = completed.includes(old.id) && cell.exists;
     const file = byKind.get(old.kind);
     const existing = cell.itemID
       ? Zotero.Items.get(cell.itemID) || undefined
@@ -783,6 +956,7 @@ async function publish(
           path,
           replace,
           marks.get(reservationKey(cell)),
+          expectedHash!,
           async () => {
             const now = await liveCell();
             if (
@@ -850,10 +1024,20 @@ async function publish(
       throw new Error(
         `Translation was not published: ${old.destination}/${old.kind}`,
       );
+    if (
+      (!old.exists || plan.overwrite) &&
+      !alreadyFiled &&
+      (!expectedHash || digest(cell.stamp) !== expectedHash)
+    )
+      throw new Error(
+        `Translation conflict; destination does not match the staged PDF: ${cell.path}`,
+      );
     if (cell.destination === "folder") savedFiles.push(cell.path!);
     else if (cell.itemID) itemIDs.push(cell.itemID);
     onCell(old.id, cell.itemID);
   }
+  const glossary = files.find(isGlossary);
+  if (glossary) savedFiles.push(await deliverGlossary(plan, glossary, token));
   return { itemIDs, savedFiles };
 }
 

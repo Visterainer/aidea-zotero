@@ -9,6 +9,7 @@ declare namespace _ZoteroTypes {
     PluginPrefsMap: {
       "enable": boolean;
       "defaultCitationsEnabled": boolean;
+      "memory.enabled": boolean;
       "input": string;
       "apiBase": string;
       "apiKey": string;
@@ -46,6 +47,7 @@ declare namespace _ZoteroTypes {
       "authorProfiles.language": string;
       "selectionTranslate.enabled": boolean;
       "selectionTranslate.auto": boolean;
+      "selectionTranslate.allowDocument": boolean;
       "selectionTranslate.showCopyButton": boolean;
       "selectionTranslate.showAddToNoteButton": boolean;
       "selectionTranslate.writeToAnnotation": boolean;

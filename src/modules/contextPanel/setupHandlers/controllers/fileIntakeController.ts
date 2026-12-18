@@ -1,11 +1,13 @@
 import {
   MAX_SELECTED_IMAGES,
+  MAX_UPLOAD_TOTAL_BYTES,
+  MAX_UPLOAD_IMAGE_PIXELS,
   MAX_UPLOAD_PDF_SIZE_BYTES,
 } from "../../constants";
 import type { ChatAttachment } from "../../types";
 import {
   readFileAsDataURL,
-  readFileAsText,
+  decodeAttachmentText,
   readFileAsArrayBuffer,
   extractTextFromPdfPath,
   extractTextFromStoredFile,
@@ -19,6 +21,7 @@ type FileIntakeControllerDeps = {
   body: Element;
   getItem: () => Zotero.Item | null;
   getCurrentModel: () => string;
+  getComposeKey?: () => number | null;
   getHistoryGeneration: () => number;
   isScreenshotUnsupportedModel: (modelName: string) => boolean;
   optimizeImageDataUrl: (win: Window, dataUrl: string) => Promise<string>;
@@ -46,6 +49,8 @@ function dataUrlToFile(dataUrl: string, index: number): File | null {
     dataUrl.trim(),
   );
   if (!match) return null;
+  if (match[2].length > Math.ceil(MAX_UPLOAD_PDF_SIZE_BYTES / 3) * 4)
+    return null;
   const mimeType = match[1] || "image/png";
   const extension = mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
   try {
@@ -78,7 +83,15 @@ function extractDataUrlImageFiles(text: string, startIndex: number): File[] {
     if (seen.has(dataUrl)) continue;
     seen.add(dataUrl);
     const file = dataUrlToFile(dataUrl, startIndex + files.length + 1);
-    if (file) files.push(file);
+    if (file) {
+      if (
+        files.reduce((n, f) => n + f.size, 0) + file.size >
+        MAX_UPLOAD_TOTAL_BYTES
+      )
+        break;
+      files.push(file);
+      if (files.length >= MAX_SELECTED_IMAGES) break;
+    }
   }
   return files;
 }
@@ -197,12 +210,26 @@ function getFileNameFromPath(filePath: string): string {
   return filePath.split(/[\\/]/).pop()?.trim() || "document";
 }
 
-async function readAttachmentAsFile(
+export async function readAttachmentAsFile(
   attachment: Zotero.Item,
+  remaining = MAX_UPLOAD_TOTAL_BYTES,
+  onRejected?: () => void,
 ): Promise<File | null> {
   const filePath = await attachment.getFilePathAsync();
   if (!filePath) return null;
-  const bytes: Uint8Array = await IOUtils.read(filePath);
+  const limit = Math.min(remaining, MAX_UPLOAD_PDF_SIZE_BYTES);
+  const size = (await IOUtils.stat(filePath)).size;
+  if (!Number.isSafeInteger(size) || size! < 0 || size! > limit) {
+    onRejected?.();
+    return null;
+  }
+  const bytes: Uint8Array = await IOUtils.read(filePath, {
+    maxBytes: limit + 1,
+  });
+  if (bytes.byteLength !== size || bytes.byteLength > limit) {
+    onRejected?.();
+    return null;
+  }
   const fileName =
     (attachment as unknown as { attachmentFilename?: string })
       .attachmentFilename ||
@@ -229,7 +256,10 @@ function isReadableLocalAttachment(
 
 export async function resolveZoteroItemFiles(
   event: DragEvent,
+  onRejected?: (count: number) => void,
 ): Promise<File[]> {
+  let skipped = 0,
+    used = 0;
   const ids = getChatDragItemIds(event);
   const files: File[] = [];
   const seenAttachmentIds = new Set<number>();
@@ -252,15 +282,21 @@ export async function resolveZoteroItemFiles(
       for (const attachment of candidateAttachments) {
         const attachmentId = Number(attachment.id || 0);
         if (attachmentId > 0 && seenAttachmentIds.has(attachmentId)) continue;
-        const file = await readAttachmentAsFile(attachment);
+        const file = await readAttachmentAsFile(
+          attachment,
+          MAX_UPLOAD_TOTAL_BYTES - used,
+          () => skipped++,
+        );
         if (!file) continue;
         if (attachmentId > 0) seenAttachmentIds.add(attachmentId);
         files.push(file);
+        used += file.size;
       }
     } catch (err) {
       ztoolkit.log("LLM: Failed to resolve Zotero item drag", id, err);
     }
   }
+  if (skipped) onRejected?.(skipped);
   return files;
 }
 
@@ -298,6 +334,50 @@ export function extractFilesFromClipboard(event: ClipboardEvent): File[] {
   return files;
 }
 
+export function validateImageSize(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let width = 0,
+    height = 0;
+  if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47) {
+    width = view.getUint32(16);
+    height = view.getUint32(20);
+  } else if (
+    bytes.length >= 10 &&
+    String.fromCharCode(...bytes.subarray(0, 3)) === "GIF"
+  ) {
+    width = view.getUint16(6, true);
+    height = view.getUint16(8, true);
+  } else if (
+    bytes.length >= 30 &&
+    view.getUint32(8) === 0x57454250 &&
+    view.getUint32(12) === 0x56503858
+  ) {
+    width = 1 + (view.getUint32(24, true) & 0xffffff);
+    height = 1 + (view.getUint32(26, true) & 0xffffff);
+  } else if (bytes.length > 10 && view.getUint16(0) === 0xffd8) {
+    for (let p = 2; p + 9 < bytes.length && bytes[p] === 255;) {
+      const marker = bytes[p + 1],
+        length = view.getUint16(p + 2);
+      if (length < 2 || marker === 0xda) break;
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        ![0xc4, 0xc8, 0xcc].includes(marker)
+      ) {
+        height = view.getUint16(p + 5);
+        width = view.getUint16(p + 7);
+        break;
+      }
+      p += length + 2;
+    }
+  }
+  return width * height <= MAX_UPLOAD_IMAGE_PIXELS;
+}
+const previousFile = new WeakMap<ChatAttachment, ChatAttachment>();
+export function committedFile(file: ChatAttachment) {
+  return file.processing ? previousFile.get(file) : file;
+}
+
 export function createFileIntakeController(deps: FileIntakeControllerDeps): {
   processIncomingFiles: (incomingFiles: File[]) => Promise<void>;
 } {
@@ -308,13 +388,36 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
     // Local copies may outlive a history clear while a file is being read,
     // stored, or extracted. Never publish such a copy into a reused key.
     const generation = deps.getHistoryGeneration();
-    const wasCleared = () => generation !== deps.getHistoryGeneration();
+    const originalKey = deps.getComposeKey?.();
+    const attachmentKey = originalKey ?? item.id;
+    let activePlaceholder: ChatAttachment | undefined;
+    const wasCleared = () => {
+      if (generation !== deps.getHistoryGeneration()) return true;
+      if (
+        deps.getComposeKey?.() === originalKey &&
+        deps.getItem()?.id === item.id
+      )
+        return false;
+      if (activePlaceholder) {
+        const current =
+          deps.selectedFileAttachmentCache.get(attachmentKey) || [];
+        if (current.some((f) => f.id === activePlaceholder!.id))
+          deps.selectedFileAttachmentCache.set(
+            attachmentKey,
+            current.flatMap((f) =>
+              f.id === activePlaceholder!.id ? committedFile(f) || [] : f,
+            ),
+          );
+      }
+      return true;
+    };
+    let batchBytes = 0;
     const imageUnsupported = deps.isScreenshotUnsupportedModel(
       deps.getCurrentModel(),
     );
     let addedCount = 0;
     let replacedCount = 0;
-    let rejectedPdfCount = 0;
+    let rejectedFileCount = 0;
     let skippedImageCount = 0;
     let failedPersistCount = 0;
     let failedPdfTextExtractionCount = 0;
@@ -324,24 +427,48 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
       const fileName =
         (file.name || "").trim() || `uploaded-file-${Date.now()}-${index + 1}`;
       const lowerName = fileName.toLowerCase();
-      const isPdf =
-        file.type === "application/pdf" || lowerName.endsWith(".pdf");
-      if (isPdf && file.size > MAX_UPLOAD_PDF_SIZE_BYTES) {
-        rejectedPdfCount += 1;
+      const retained =
+        (deps.selectedFileAttachmentCache.get(attachmentKey) || []).reduce(
+          (n, a) =>
+            a.name.trim().toLowerCase() === lowerName
+              ? n
+              : n + (a.sizeBytes || 0),
+          0,
+        ) +
+        (deps.selectedImageCache.get(attachmentKey) || []).reduce(
+          (n, img) => n + Math.ceil(img.length * 0.75),
+          0,
+        );
+      if (
+        file.size > MAX_UPLOAD_PDF_SIZE_BYTES ||
+        batchBytes + file.size > MAX_UPLOAD_TOTAL_BYTES ||
+        retained + file.size > MAX_UPLOAD_TOTAL_BYTES
+      ) {
+        rejectedFileCount += 1;
         continue;
       }
+      batchBytes += file.size;
       const normalizedFile = new File([file], fileName, {
         type: file.type || "application/octet-stream",
         lastModified: file.lastModified || Date.now(),
       });
       const category = resolveAttachmentCategory(normalizedFile);
       if (category === "image") {
-        const currentImages = deps.selectedImageCache.get(item.id) || [];
+        const currentImages = deps.selectedImageCache.get(attachmentKey) || [];
         if (imageUnsupported || currentImages.length >= MAX_SELECTED_IMAGES) {
           skippedImageCount += 1;
           continue;
         }
         try {
+          const header = await readFileAsArrayBuffer(
+            deps.body,
+            normalizedFile.slice(0, 256 * 1024),
+          );
+          if (wasCleared()) return;
+          if (!validateImageSize(new Uint8Array(header))) {
+            skippedImageCount++;
+            continue;
+          }
           const dataUrl = await readFileAsDataURL(deps.body, normalizedFile);
           if (wasCleared()) return;
           const panelWindow = deps.body.ownerDocument?.defaultView;
@@ -349,13 +476,15 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
             ? await deps.optimizeImageDataUrl(panelWindow, dataUrl)
             : dataUrl;
           if (wasCleared()) return;
-          const liveImages = [...(deps.selectedImageCache.get(item.id) || [])];
+          const liveImages = [
+            ...(deps.selectedImageCache.get(attachmentKey) || []),
+          ];
           if (liveImages.length >= MAX_SELECTED_IMAGES) {
             skippedImageCount += 1;
             continue;
           }
           liveImages.push(optimizedDataUrl);
-          deps.selectedImageCache.set(item.id, liveImages);
+          deps.selectedImageCache.set(attachmentKey, liveImages);
           deps.updateImagePreview();
           addedCount += 1;
         } catch (err) {
@@ -367,7 +496,7 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
 
       // --- Insert a processing placeholder into the live cache immediately ---
       const currentFiles = [
-        ...(deps.selectedFileAttachmentCache.get(item.id) || []),
+        ...(deps.selectedFileAttachmentCache.get(attachmentKey) || []),
       ];
       const existingPlaceholderIndex = currentFiles.findIndex(
         (entry) =>
@@ -375,11 +504,14 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
           typeof entry.name === "string" &&
           entry.name.trim().toLowerCase() === fileName.toLowerCase(),
       );
-      const entryId =
+      // Unique ownership per import. Earlier success or failure cannot mutate a
+      // superseding upload; failed replacement restores the last good version.
+      const entryId = createAttachmentId();
+      const existing =
         existingPlaceholderIndex >= 0
-          ? currentFiles[existingPlaceholderIndex].id
-          : createAttachmentId();
-      const wasReplacement = existingPlaceholderIndex >= 0;
+          ? committedFile(currentFiles[existingPlaceholderIndex])
+          : undefined;
+      const wasReplacement = Boolean(existing);
       const placeholderEntry: ChatAttachment = {
         id: entryId,
         name: fileName || "untitled",
@@ -388,20 +520,25 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
         category,
         processing: true,
       };
+      activePlaceholder = placeholderEntry;
+      if (existing) previousFile.set(placeholderEntry, existing);
       if (existingPlaceholderIndex >= 0) {
         currentFiles[existingPlaceholderIndex] = placeholderEntry;
       } else {
         currentFiles.push(placeholderEntry);
       }
-      deps.selectedFileAttachmentCache.set(item.id, currentFiles);
+      deps.selectedFileAttachmentCache.set(attachmentKey, currentFiles);
       deps.updateFilePreview();
 
       // --- Persist the file FIRST so we have a storedPath for Zotero APIs ---
       let storedPath: string | undefined;
       let contentHash: string | undefined;
+      let textContent: string | undefined;
       try {
         const buffer = await readFileAsArrayBuffer(deps.body, normalizedFile);
         if (wasCleared()) return;
+        if (["markdown", "code", "text"].includes(category))
+          textContent = decodeAttachmentText(new Uint8Array(buffer));
         const persisted = await deps.persistAttachmentBlob(
           fileName,
           new Uint8Array(buffer),
@@ -410,41 +547,28 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
         contentHash = persisted.contentHash;
       } catch (err) {
         if (wasCleared()) return;
-        failedPersistCount += 1;
+        const liveFiles = [
+          ...(deps.selectedFileAttachmentCache.get(attachmentKey) || []),
+        ];
+        const index = liveFiles.findIndex((a) => a.id === entryId);
+        if (index < 0) continue;
+        failedPersistCount++;
         ztoolkit.log("LLM: Failed to persist uploaded attachment", err);
-        const liveFiles = (
-          deps.selectedFileAttachmentCache.get(item.id) || []
-        ).filter((e) => e.id !== entryId);
-        deps.selectedFileAttachmentCache.set(item.id, liveFiles);
+        if (existing) liveFiles[index] = existing;
+        else liveFiles.splice(index, 1);
+        deps.selectedFileAttachmentCache.set(attachmentKey, liveFiles);
         deps.updateFilePreview();
         continue;
       }
 
       if (wasCleared()) return;
-      // --- Extract text using the best available method ---
-      let textContent: string | undefined;
       if (
-        category === "markdown" ||
-        category === "code" ||
-        category === "text"
-      ) {
-        try {
-          textContent = await readFileAsText(deps.body, normalizedFile);
-        } catch (err) {
-          ztoolkit.log("LLM: Failed to read text upload", err);
-        }
-        // If in-memory read failed, try from stored path
-        if (!textContent && storedPath) {
-          try {
-            textContent = await extractTextFromStoredFile(
-              storedPath,
-              normalizedFile.type || "",
-            );
-          } catch (err) {
-            ztoolkit.log("LLM: Failed to extract text from uploaded file", err);
-          }
-        }
-      } else if (category === "pdf") {
+        !(deps.selectedFileAttachmentCache.get(attachmentKey) || []).some(
+          (f) => f.id === entryId,
+        )
+      )
+        continue;
+      if (category === "pdf") {
         // Use Zotero's PDFWorker — same engine as Zotero's built-in PDF indexing
         if (storedPath) {
           try {
@@ -476,7 +600,7 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
       // Patch the live cache by entryId so concurrent uploads are not lost and
       // attachments removed/sent mid-extraction are never resurrected.
       const liveFiles = [
-        ...(deps.selectedFileAttachmentCache.get(item.id) || []),
+        ...(deps.selectedFileAttachmentCache.get(attachmentKey) || []),
       ];
       const liveIndex = liveFiles.findIndex((e) => e.id === entryId);
       if (liveIndex < 0) continue;
@@ -490,7 +614,7 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
         storedPath,
         contentHash,
       };
-      deps.selectedFileAttachmentCache.set(item.id, liveFiles);
+      deps.selectedFileAttachmentCache.set(attachmentKey, liveFiles);
       if (wasReplacement) {
         replacedCount += 1;
       } else {
@@ -508,7 +632,8 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
     deps.updateFilePreview();
 
     // Notify caller about file state change for persistence.
-    const finalFiles = deps.selectedFileAttachmentCache.get(item.id) || [];
+    const finalFiles =
+      deps.selectedFileAttachmentCache.get(attachmentKey) || [];
     if (deps.onFileStateChanged && (addedCount > 0 || replacedCount > 0)) {
       deps.onFileStateChanged(
         item.id,
@@ -521,8 +646,8 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
     if (addedCount > 0 || replacedCount > 0) {
       warningParts.push(labels.uploadedAttachments(addedCount, replacedCount));
     }
-    if (rejectedPdfCount > 0) {
-      warningParts.push(labels.uploadSkippedLargePdfs(rejectedPdfCount));
+    if (rejectedFileCount > 0) {
+      warningParts.push(labels.uploadSkippedLargeFiles(rejectedFileCount));
     }
     if (skippedImageCount > 0) {
       warningParts.push(labels.uploadSkippedImages(skippedImageCount));
@@ -537,7 +662,7 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
     }
     if (
       (addedCount > 0 || replacedCount > 0) &&
-      (rejectedPdfCount > 0 ||
+      (rejectedFileCount > 0 ||
         skippedImageCount > 0 ||
         failedPersistCount > 0 ||
         failedPdfTextExtractionCount > 0)
@@ -552,9 +677,9 @@ export function createFileIntakeController(deps: FileIntakeControllerDeps): {
       );
       return;
     }
-    if (rejectedPdfCount > 0) {
+    if (rejectedFileCount > 0) {
       deps.setStatusMessage(
-        labels.uploadSkippedLargePdfs(rejectedPdfCount),
+        labels.uploadSkippedLargeFiles(rejectedFileCount),
         "error",
       );
       return;

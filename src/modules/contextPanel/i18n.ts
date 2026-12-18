@@ -181,7 +181,7 @@ export type PanelI18n = PanelI18nWebKeys & {
   fileCount: (count: number) => string;
   paperCount: (count: number, max: number) => string;
   uploadedAttachments: (added: number, replaced: number) => string;
-  uploadSkippedLargePdfs: (count: number) => string;
+  uploadSkippedLargeFiles: (count: number) => string;
   uploadSkippedImages: (count: number) => string;
   uploadPersistFailed: (count: number) => string;
   pdfTextExtractionIncomplete: (count: number) => string;
@@ -868,7 +868,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "翻譯",
     trPause: "暫停",
     trResume: "繼續",
-    trClearCache: "清除快取",
+    trClearCache: "清理暫存檔",
     trInstallEnv: "安裝/更新翻譯環境",
     trTranslating: "翻譯中...",
     trDone: "翻譯完成",
@@ -946,7 +946,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "翻訳",
     trPause: "一時停止",
     trResume: "再開",
-    trClearCache: "キャッシュを消去",
+    trClearCache: "一時ファイルを削除",
     trInstallEnv: "翻訳環境をインストール/更新",
     trTranslating: "翻訳中...",
     trDone: "翻訳完了",
@@ -1024,7 +1024,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "번역",
     trPause: "일시 중지",
     trResume: "재개",
-    trClearCache: "캐시 지우기",
+    trClearCache: "임시 파일 삭제",
     trInstallEnv: "번역 환경 설치/업데이트",
     trTranslating: "번역 중...",
     trDone: "번역 완료",
@@ -1104,7 +1104,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "Traduire",
     trPause: "Pause",
     trResume: "Reprendre",
-    trClearCache: "Vider le cache",
+    trClearCache: "Nettoyer les fichiers temporaires",
     trInstallEnv: "Installer/mettre à jour l'environnement de traduction",
     trTranslating: "Traduction...",
     trDone: "Traduction terminée",
@@ -1182,7 +1182,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "Übersetzen",
     trPause: "Pause",
     trResume: "Fortsetzen",
-    trClearCache: "Cache leeren",
+    trClearCache: "Temporäre Dateien löschen",
     trInstallEnv: "Übersetzungsumgebung installieren/aktualisieren",
     trTranslating: "Übersetzung läuft...",
     trDone: "Übersetzung abgeschlossen",
@@ -1262,7 +1262,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "Traducir",
     trPause: "Pausar",
     trResume: "Reanudar",
-    trClearCache: "Limpiar caché",
+    trClearCache: "Limpiar archivos temporales",
     trInstallEnv: "Instalar/actualizar entorno de traducción",
     trTranslating: "Traduciendo...",
     trDone: "Traducción completa",
@@ -1339,7 +1339,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "Перевести",
     trPause: "Пауза",
     trResume: "Продолжить",
-    trClearCache: "Очистить кэш",
+    trClearCache: "Очистить временные файлы",
     trInstallEnv: "Установить/обновить среду перевода",
     trTranslating: "Перевод...",
     trDone: "Перевод завершен",
@@ -1419,7 +1419,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "Traduzir",
     trPause: "Pausar",
     trResume: "Retomar",
-    trClearCache: "Limpar cache",
+    trClearCache: "Limpar arquivos temporários",
     trInstallEnv: "Instalar/atualizar ambiente de tradução",
     trTranslating: "Traduzindo...",
     trDone: "Tradução concluída",
@@ -1496,7 +1496,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "ترجمة",
     trPause: "إيقاف مؤقت",
     trResume: "استئناف",
-    trClearCache: "مسح التخزين المؤقت",
+    trClearCache: "حذف الملفات المؤقتة",
     trInstallEnv: "تثبيت/تحديث بيئة الترجمة",
     trTranslating: "جارٍ الترجمة...",
     trDone: "اكتملت الترجمة",
@@ -1575,7 +1575,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "ترجمه",
     trPause: "مکث",
     trResume: "ادامه",
-    trClearCache: "پاک کردن حافظهٔ نهان",
+    trClearCache: "پاک‌سازی فایل‌های موقت",
     trInstallEnv: "نصب یا به‌روزرسانی محیط ترجمه",
     trTranslating: "در حال ترجمه…",
     trDone: "ترجمه به پایان رسید",
@@ -1652,7 +1652,7 @@ const PANEL_I18N_OVERRIDES: Partial<Record<PanelLang, Partial<PanelI18n>>> = {
     trStartTranslation: "अनुवाद",
     trPause: "रोकें",
     trResume: "फिर शुरू करें",
-    trClearCache: "कैश साफ़ करें",
+    trClearCache: "अस्थायी फ़ाइलें हटाएँ",
     trInstallEnv: "अनुवाद परिवेश इंस्टॉल/अपडेट करें",
     trTranslating: "अनुवाद हो रहा है...",
     trDone: "अनुवाद पूर्ण",
@@ -1812,7 +1812,7 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `總耗時：${duration}`,
     trLogJobFinished: "任務完成",
     trLogEngineStarted: "翻譯引擎已啟動...",
-    trLogPausedCached: "翻譯已暫停，進度已快取",
+    trLogPausedCached: "已暫停。繼續時可能會重新翻譯部分內容。",
     trLogLaunchingEngine: "正在啟動翻譯引擎...",
     trLogStackTrace: "堆疊追蹤",
   },
@@ -1968,7 +1968,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `合計時間：${duration}`,
     trLogJobFinished: "ジョブ完了",
     trLogEngineStarted: "翻訳エンジンを開始しました...",
-    trLogPausedCached: "翻訳を一時停止しました。進行状況は保存されました",
+    trLogPausedCached:
+      "一時停止しました。再開時に一部が再翻訳される場合があります。",
     trLogLaunchingEngine: "翻訳エンジンを起動中...",
     trLogStackTrace: "スタックトレース",
   },
@@ -2123,7 +2124,7 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `총 시간: ${duration}`,
     trLogJobFinished: "작업 완료",
     trLogEngineStarted: "번역 엔진이 시작되었습니다...",
-    trLogPausedCached: "번역이 일시 중지되었고 진행 상황이 캐시되었습니다",
+    trLogPausedCached: "일시 중지됨. 재개 시 일부를 다시 번역할 수 있습니다.",
     trLogLaunchingEngine: "번역 엔진 시작 중...",
     trLogStackTrace: "스택 추적",
   },
@@ -2285,7 +2286,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `Temps total : ${duration}`,
     trLogJobFinished: "Tâche terminée",
     trLogEngineStarted: "Moteur de traduction démarré...",
-    trLogPausedCached: "Traduction en pause — progression enregistrée",
+    trLogPausedCached:
+      "En pause. Certains passages pourront être retraduits à la reprise.",
     trLogLaunchingEngine: "Lancement du moteur de traduction...",
     trLogStackTrace: "Trace de pile",
   },
@@ -2448,7 +2450,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `Gesamtzeit: ${duration}`,
     trLogJobFinished: "Auftrag abgeschlossen",
     trLogEngineStarted: "Übersetzungsengine gestartet...",
-    trLogPausedCached: "Übersetzung pausiert — Fortschritt zwischengespeichert",
+    trLogPausedCached:
+      "Pausiert. Beim Fortsetzen können Abschnitte erneut übersetzt werden.",
     trLogLaunchingEngine: "Übersetzungsengine wird gestartet...",
     trLogStackTrace: "Stacktrace",
   },
@@ -2608,7 +2611,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `Tiempo total: ${duration}`,
     trLogJobFinished: "Tarea finalizada",
     trLogEngineStarted: "Motor de traducción iniciado...",
-    trLogPausedCached: "Traducción pausada; progreso guardado",
+    trLogPausedCached:
+      "En pausa. Algunos fragmentos podrían traducirse de nuevo al reanudar.",
     trLogLaunchingEngine: "Iniciando motor de traducción...",
     trLogStackTrace: "Traza de pila",
   },
@@ -2767,7 +2771,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `Общее время: ${duration}`,
     trLogJobFinished: "Задание завершено",
     trLogEngineStarted: "Движок перевода запущен...",
-    trLogPausedCached: "Перевод приостановлен, прогресс сохранен",
+    trLogPausedCached:
+      "Приостановлено. При продолжении часть текста может быть переведена повторно.",
     trLogLaunchingEngine: "Запуск движка перевода...",
     trLogStackTrace: "Трассировка стека",
   },
@@ -2927,7 +2932,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `Tempo total: ${duration}`,
     trLogJobFinished: "Tarefa concluída",
     trLogEngineStarted: "Motor de tradução iniciado...",
-    trLogPausedCached: "Tradução pausada; progresso salvo em cache",
+    trLogPausedCached:
+      "Em pausa. Alguns trechos poderão ser traduzidos novamente ao retomar.",
     trLogLaunchingEngine: "Iniciando motor de tradução...",
     trLogStackTrace: "Rastreamento de pilha",
   },
@@ -3073,7 +3079,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `الوقت الإجمالي: ${duration}`,
     trLogJobFinished: "اكتملت المهمة",
     trLogEngineStarted: "تم بدء محرك الترجمة...",
-    trLogPausedCached: "تم إيقاف الترجمة مؤقتًا وحفظ التقدم",
+    trLogPausedCached:
+      "تم الإيقاف مؤقتًا. قد تُترجم بعض المقاطع من جديد عند الاستئناف.",
     trLogLaunchingEngine: "جارٍ تشغيل محرك الترجمة...",
     trLogStackTrace: "تتبع المكدس",
   },
@@ -3185,8 +3192,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
         : `مقاله‌ها (${count})`,
     uploadedAttachments: (added, replaced) =>
       `${added} پیوست بارگذاری شد${replaced > 0 ? `؛ ${replaced} پیوست جایگزین شد` : ""}`,
-    uploadSkippedLargePdfs: (count) =>
-      `${count} فایل PDF به‌دلیل حجم بیش از ۵۰ مگابایت بارگذاری نشد`,
+    uploadSkippedLargeFiles: (count) =>
+      `${count} فایل رد شد (هر فایل ۵۰، مجموع ۱۲۸ مگابایت)`,
     uploadSkippedImages: (count) => `${count} تصویر نادیده گرفته شد`,
     uploadPersistFailed: (count) =>
       `${count} فایل در پیوست‌های محلی گفت‌وگو ذخیره نشد`,
@@ -3256,7 +3263,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `زمان کل: ${duration}`,
     trLogJobFinished: "کار به پایان رسید",
     trLogEngineStarted: "موتور ترجمه راه‌اندازی شد",
-    trLogPausedCached: "ترجمه موقتاً متوقف شد و پیشرفت کار ذخیره شد",
+    trLogPausedCached:
+      "متوقف شد. ممکن است هنگام ادامه بخشی از متن دوباره ترجمه شود.",
     trLogLaunchingEngine: "در حال راه‌اندازی موتور ترجمه…",
     trLogStackTrace: "ردیابی پشتهٔ فراخوانی",
   },
@@ -3405,7 +3413,8 @@ const PANEL_I18N_EXTRA_OVERRIDES: Partial<
     trLogTotalTime: (duration) => `कुल समय: ${duration}`,
     trLogJobFinished: "कार्य पूरा हुआ",
     trLogEngineStarted: "अनुवाद इंजन शुरू हुआ...",
-    trLogPausedCached: "अनुवाद रोका गया; प्रगति कैश हुई",
+    trLogPausedCached:
+      "अनुवाद रुका है। फिर शुरू करने पर कुछ अंशों का दोबारा अनुवाद हो सकता है।",
     trLogLaunchingEngine: "अनुवाद इंजन शुरू किया जा रहा है...",
     trLogStackTrace: "स्टैक ट्रेस",
   },
@@ -3852,12 +3861,13 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
     trLogPaused: "Paused",
     trLogPauseError: (message) => `Pause error: ${message}`,
     trLogCannotClearRunning:
-      "Cannot clear cache while translation is running. Pause or wait for it to finish.",
+      "Pause the translation or wait for it to finish before clearing temporary task files.",
     trLogCacheDetails: (removed, skipped) =>
-      `Cache details: ${removed} item(s) removed${
+      `Task files: ${removed} item(s) removed${
         skipped > 0 ? `, skipped active jobs: ${skipped}` : ""
       }`,
-    trLogClearDone: "Cache cleared",
+    trLogClearDone:
+      "Task cleanup finished. Pending outputs and the engine’s shared cache were kept.",
     trLogClearError: (message) => `Clear error: ${message}`,
     trLogJobStarted: "Translation Job Started",
     trLogPdfLabel: "PDF",
@@ -3894,12 +3904,12 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
     trLogPaused: "已暂停",
     trLogPauseError: (message) => `暂停/继续失败：${message}`,
     trLogCannotClearRunning:
-      "翻译正在运行，不能清理缓存。请先暂停或等待任务结束。",
+      "任务正在运行。请先暂停或等待翻译结束，再清理临时文件。",
     trLogCacheDetails: (removed, skipped) =>
-      `缓存详情：已移除 ${removed} 项${
+      `临时文件：已移除 ${removed} 项${
         skipped > 0 ? `，跳过运行中的任务 ${skipped} 个` : ""
       }`,
-    trLogClearDone: "缓存已清理",
+    trLogClearDone: "任务临时文件清理结束。待补存译文和引擎的共享缓存均保留。",
     trLogClearError: (message) => `清理失败：${message}`,
     trLogJobStarted: "翻译任务已启动",
     trLogPdfLabel: "PDF",
@@ -3941,7 +3951,7 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `快取詳情：已移除 ${removed} 項${
         skipped > 0 ? `，略過執行中的任務 ${skipped} 個` : ""
       }`,
-    trLogClearDone: "快取已清理",
+    trLogClearDone: "已清理暫存檔。待儲存譯文及引擎共用快取仍保留。",
     trLogClearError: (message) => `清理失敗：${message}`,
     trLogJobStarted: "翻譯任務已啟動",
     trLogPdfLabel: "PDF",
@@ -3983,7 +3993,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `キャッシュ詳細: ${removed} 件を削除${
         skipped > 0 ? `、実行中のジョブ ${skipped} 件をスキップ` : ""
       }`,
-    trLogClearDone: "キャッシュを削除しました",
+    trLogClearDone:
+      "一時ファイルの削除が完了しました。未保存の訳文と共有キャッシュは保持されます。",
     trLogClearError: (message) => `削除エラー: ${message}`,
     trLogJobStarted: "翻訳ジョブを開始しました",
     trLogPdfLabel: "PDF",
@@ -4025,7 +4036,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `캐시 세부 정보: ${removed}개 항목 삭제${
         skipped > 0 ? `, 실행 중인 작업 ${skipped}개 건너뜀` : ""
       }`,
-    trLogClearDone: "캐시를 지웠습니다",
+    trLogClearDone:
+      "임시 파일 정리 완료. 미저장 번역 및 공유 캐시는 유지됩니다.",
     trLogClearError: (message) => `지우기 오류: ${message}`,
     trLogJobStarted: "번역 작업 시작됨",
     trLogPdfLabel: "PDF",
@@ -4068,7 +4080,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `Details du cache : ${removed} element(s) supprime(s)${
         skipped > 0 ? `, taches actives ignorees : ${skipped}` : ""
       }`,
-    trLogClearDone: "Cache efface",
+    trLogClearDone:
+      "Nettoyage terminé. Traductions en attente et cache partagé conservés.",
     trLogClearError: (message) => `Erreur d'effacement : ${message}`,
     trLogJobStarted: "Tache de traduction lancee",
     trLogPdfLabel: "PDF",
@@ -4110,7 +4123,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `Cache-Details: ${removed} Element(e) entfernt${
         skipped > 0 ? `, aktive Jobs uebersprungen: ${skipped}` : ""
       }`,
-    trLogClearDone: "Cache geleert",
+    trLogClearDone:
+      "Bereinigung abgeschlossen. Ausstehende Übersetzungen und der gemeinsame Cache bleiben erhalten.",
     trLogClearError: (message) => `Leeren fehlgeschlagen: ${message}`,
     trLogJobStarted: "Uebersetzungsjob gestartet",
     trLogPdfLabel: "PDF",
@@ -4152,7 +4166,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `Detalles de cache: ${removed} elemento(s) eliminado(s)${
         skipped > 0 ? `, trabajos activos omitidos: ${skipped}` : ""
       }`,
-    trLogClearDone: "Cache borrada",
+    trLogClearDone:
+      "Limpieza finalizada. Se conservan las traducciones pendientes y la caché compartida.",
     trLogClearError: (message) => `Error al borrar: ${message}`,
     trLogJobStarted: "Tarea de traduccion iniciada",
     trLogPdfLabel: "PDF",
@@ -4194,7 +4209,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `Детали кэша: удалено ${removed} элемент(ов)${
         skipped > 0 ? `, пропущено активных задач: ${skipped}` : ""
       }`,
-    trLogClearDone: "Кэш очищен",
+    trLogClearDone:
+      "Очистка завершена. Несохранённые переводы и общий кэш сохранены.",
     trLogClearError: (message) => `Ошибка очистки: ${message}`,
     trLogJobStarted: "Задача перевода запущена",
     trLogPdfLabel: "PDF",
@@ -4236,7 +4252,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `Detalhes do cache: ${removed} item(ns) removido(s)${
         skipped > 0 ? `, tarefas ativas ignoradas: ${skipped}` : ""
       }`,
-    trLogClearDone: "Cache limpo",
+    trLogClearDone:
+      "Limpeza concluída. Traduções pendentes e cache compartilhado foram preservados.",
     trLogClearError: (message) => `Erro ao limpar: ${message}`,
     trLogJobStarted: "Tarefa de traducao iniciada",
     trLogPdfLabel: "PDF",
@@ -4278,7 +4295,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `تفاصيل الذاكرة المؤقتة: تمت إزالة ${removed} عنصر${
         skipped > 0 ? `، وتم تخطي ${skipped} مهمة نشطة` : ""
       }`,
-    trLogClearDone: "تم مسح الذاكرة المؤقتة",
+    trLogClearDone:
+      "انتهى التنظيف. تم الاحتفاظ بالترجمات المعلقة وذاكرة التخزين المشتركة.",
     trLogClearError: (message) => `خطأ في المسح: ${message}`,
     trLogJobStarted: "بدأت مهمة الترجمة",
     trLogPdfLabel: "PDF",
@@ -4318,7 +4336,8 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       "هنگام ترجمه نمی‌توان حافظهٔ نهان را پاک کرد. ترجمه را موقتاً متوقف کنید یا تا پایان آن صبر کنید.",
     trLogCacheDetails: (removed, skipped) =>
       `حافظهٔ نهان: ${removed} مورد حذف شد${skipped > 0 ? `؛ ${skipped} کار در حال اجرا دست‌نخورده ماند` : ""}`,
-    trLogClearDone: "حافظهٔ نهان پاک شد",
+    trLogClearDone:
+      "پاک‌سازی تمام شد. ترجمه‌های در انتظار ذخیره و حافظهٔ نهان مشترک حفظ شدند.",
     trLogClearError: (message) => `خطا در پاک کردن حافظهٔ نهان: ${message}`,
     trLogJobStarted: "ترجمه آغاز شد",
     trLogPdfLabel: "PDF",
@@ -4360,7 +4379,7 @@ const PANEL_I18N_LOG_OVERRIDES: Record<PanelLang, PanelI18nLogKeys> = {
       `कैश विवरण: ${removed} आइटम हटे${
         skipped > 0 ? `, ${skipped} सक्रिय कार्य छोड़े गए` : ""
       }`,
-    trLogClearDone: "कैश साफ हुआ",
+    trLogClearDone: "सफ़ाई पूरी हुई। लंबित अनुवाद और साझा कैश सुरक्षित हैं।",
     trLogClearError: (message) => `साफ करने में त्रुटि: ${message}`,
     trLogJobStarted: "अनुवाद कार्य शुरू हुआ",
     trLogPdfLabel: "PDF",
@@ -4503,7 +4522,7 @@ export function getPanelI18n(): PanelI18n {
       trStartTranslation: "Translate",
       trPause: "Pause",
       trResume: "Resume",
-      trClearCache: "Clear cache",
+      trClearCache: "Clear task files",
       trInstallEnv: "Install/Update Translation Environment",
       trEnvNotReady: "Translation environment not ready",
       trTranslating: "Translating...",
@@ -4530,7 +4549,7 @@ export function getPanelI18n(): PanelI18n {
       trFontFamilyScript: "Script",
       // Tooltip hints
       trHintPoolMaxWorker:
-        "Number of paragraphs translated concurrently. Higher = faster but may hit API rate limits.",
+        "Maximum simultaneous model requests for translation and glossary extraction. QPS limits requests per second.",
       trHintSkipReferences:
         "Detect the References section by heading and skip translating those pages.",
       trHintKeepAppendix:
@@ -4589,8 +4608,8 @@ export function getPanelI18n(): PanelI18n {
         `Uploaded ${added} attachment(s)${
           replaced > 0 ? `, replaced ${replaced}` : ""
         }`,
-      uploadSkippedLargePdfs: (count) =>
-        `${count} PDF(s) skipped because they exceed the 50MB limit`,
+      uploadSkippedLargeFiles: (count) =>
+        `Skipped ${count} file(s). Limit 50 MiB each, 128 MiB total.`,
       uploadSkippedImages: (count) => `${count} image(s) skipped`,
       uploadPersistFailed: (count) =>
         `Failed to save ${count} file(s) to local chat attachments`,
@@ -4694,7 +4713,8 @@ export function getPanelI18n(): PanelI18n {
       trLogTotalTime: (duration) => `Total time: ${duration}`,
       trLogJobFinished: "Job Finished",
       trLogEngineStarted: "Translation engine started...",
-      trLogPausedCached: "Translation paused — progress cached",
+      trLogPausedCached:
+        "Paused. Resuming may translate some passages again. Start a new task to retranslate.",
       trLogLaunchingEngine: "Launching translation engine...",
       trLogStackTrace: "Stack trace",
     };
@@ -4816,7 +4836,7 @@ export function getPanelI18n(): PanelI18n {
     trStartTranslation: "翻译",
     trPause: "暂停",
     trResume: "继续",
-    trClearCache: "清除缓存",
+    trClearCache: "清理任务临时文件",
     trInstallEnv: "安装/更新翻译环境",
     trEnvNotReady: "翻译环境未就绪",
     trTranslating: "翻译中...",
@@ -4842,10 +4862,12 @@ export function getPanelI18n(): PanelI18n {
     trFontFamilySansSerif: "无衬线体",
     trFontFamilyScript: "手写体",
     // Tooltip hints
-    trHintPoolMaxWorker: "同时翻译的段落数。值越大越快，但可能触发 API 限速。",
-    trHintSkipReferences: "通过章节标题检测参考文献区域，跳过翻译。",
+    trHintPoolMaxWorker:
+      "正文和术语提取共用的并发请求上限。每秒发出的请求数另受 QPS 限制。",
+    trHintSkipReferences:
+      "自动跳过识别出的参考文献页，保留与正文混排的边界页。",
     trHintKeepAppendix:
-      "参考文献后面的附录（Appendix A/B/C）继续翻译，不跳过。",
+      "启用后继续翻译参考文献之后的附录。关闭时跳过识别出的附录页。",
     trHintProtectAuthor: "保留首页作者姓名、邮箱、单位等信息不翻译。",
     trHintDisableRichText:
       "禁用粗体/斜体等格式保留，翻译结果为纯文本。排版更简洁但丢失样式。",
@@ -4894,8 +4916,8 @@ export function getPanelI18n(): PanelI18n {
       `\u5df2\u4e0a\u4f20 ${added} \u4e2a\u9644\u4ef6${
         replaced > 0 ? `\uff0c\u5df2\u66ff\u6362 ${replaced} \u4e2a` : ""
       }`,
-    uploadSkippedLargePdfs: (count) =>
-      `${count} \u4e2a PDF \u8d85\u8fc7 50MB \u9650\u5236\uff0c\u5df2\u8df3\u8fc7`,
+    uploadSkippedLargeFiles: (count) =>
+      `已跳过 ${count} 个文件，单个上限 50 MiB，合计 128 MiB。`,
     uploadSkippedImages: (count) =>
       `${count} \u5f20\u56fe\u7247\u5df2\u8df3\u8fc7`,
     uploadPersistFailed: (count) =>
@@ -4992,7 +5014,8 @@ export function getPanelI18n(): PanelI18n {
     trLogTotalTime: (duration) => `总用时：${duration}`,
     trLogJobFinished: "任务完成",
     trLogEngineStarted: "翻译引擎已启动...",
-    trLogPausedCached: "翻译已暂停，进度已缓存",
+    trLogPausedCached:
+      "已暂停。继续时会尝试复用已完成片段，部分内容可能重新翻译。新任务会重新翻译。",
     trLogLaunchingEngine: "正在启动翻译引擎...",
     trLogStackTrace: "堆栈跟踪",
     ...PANEL_I18N_LOG_OVERRIDES["zh-CN"],

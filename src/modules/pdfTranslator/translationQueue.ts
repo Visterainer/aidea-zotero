@@ -86,10 +86,12 @@ export interface QueueItem {
   // translated consistently even if the tab is changed while it runs.
   modelName: string;
   providerId: string;
+  routeStamp?: string;
   options: SavedTranslateOptions;
   output: QueueOutputTarget;
   /** Missing on legacy rows and failed previews; neither authorizes a new job. */
   source?: QueueSource;
+  needsInspection?: boolean;
   /** Replacement scope approved for this document at submission. */
   replaceIds?: string[];
   pendingDelivery?: PendingDelivery;
@@ -156,6 +158,7 @@ export interface QueueAddEntry {
 export interface QueueAddSettings {
   modelName: string;
   providerId: string;
+  routeStamp?: string;
   options: SavedTranslateOptions;
   output: QueueOutputTarget;
 }
@@ -170,7 +173,10 @@ export interface QueueDeliverResult {
   itemIDs: number[];
 }
 
+type SegmentCheckpoint = { dir: string; dispose(): Promise<void> };
+
 export interface QueueDeps {
+  createCheckpoint?(): SegmentCheckpoint;
   startJob(
     request: TranslationJobRequest,
     onEvent: (event: TranslateEvent) => void,
@@ -283,7 +289,7 @@ function validManifest(dir: string, files: string[]): boolean {
       path.slice(0, slash) === folder &&
       !path.includes("\0") &&
       (!windows || !name.includes(":")) &&
-      /.+\.pdf$/i.test(name)
+      /.+(?:\.pdf|\.glossary\.csv)$/i.test(name)
     );
   });
 }
@@ -308,6 +314,13 @@ export class TranslationQueue {
   private freshDeliveries = new WeakSet<PendingDelivery>();
   private recheckScheduled = false;
   private idCounter = 0;
+  private readonly checkpoints = new Map<string, SegmentCheckpoint>();
+
+  private discardCheckpoint(id: string): void {
+    const checkpoint = this.checkpoints.get(id);
+    this.checkpoints.delete(id);
+    if (checkpoint) void checkpoint.dispose().catch(() => undefined);
+  }
 
   constructor(private readonly deps: QueueDeps) {
     this.restore();
@@ -385,11 +398,145 @@ export class TranslationQueue {
 
   /* ── Changing ── */
 
+  /** Single-document translations use the same durable pre-write checkpoint,
+   * receipt loop and recovery UI as batches. This operation never calls a model. */
+  async fileSingle(
+    plan: OutputPlan,
+    files: string[],
+    dir: string,
+    settings: QueueAddSettings,
+    warningCount = 0,
+  ) {
+    if (this.current) throw new Error("Another translation is being filed");
+    const id = `tab-${plan.reservationToken || (plan.reservationToken = newReservationToken())}`;
+    let item = this.find(id);
+    if (item) {
+      if (
+        !item.pendingDelivery ||
+        item.pendingDelivery.dir !== dir ||
+        item.status !== "failed"
+      )
+        throw new Error("This delivery is no longer pending");
+    } else {
+      validateGeneratedManifest(plan, files);
+      const pending: PendingDelivery = {
+        plan,
+        dir,
+        files: [...files],
+        completed: plan.cells
+          .filter((c) => c.exists && !plan.overwrite)
+          .map((c) => c.id),
+      };
+      item = {
+        ...settings,
+        id,
+        attachmentID: plan.sourceID ?? 0,
+        title: plan.pdfPath.split(/[\\/]/).pop() || plan.pdfPath,
+        addedAt: this.deps.now(),
+        status: "running",
+        percent: 99,
+        pendingDelivery: pending,
+        retainedDir: dir,
+        warningCount: warningCount || undefined,
+      };
+      this.freshDeliveries.add(pending);
+      this.items = this.trimHistory([...this.items, item]);
+    }
+    this.current = { id, handle: null };
+    this.deliveringId = id;
+    item.status = "running";
+    item.error = undefined;
+    try {
+      await this.publishPending(item);
+      if (item.pendingDelivery || item.error)
+        throw new Error(item.error || "Delivery incomplete");
+      return {
+        itemIDs: item.resultItemIDs || [],
+        savedFiles: item.savedFiles || [],
+      };
+    } catch (err) {
+      this.fail(item, errorText(err));
+      throw err;
+    } finally {
+      this.settled.delete(id);
+      this.deliveringId = null;
+      this.current = null;
+      this.changed();
+      this.pump();
+    }
+  }
+
+  private conflicts(item: QueueItem): boolean {
+    return this.items.some(
+      (other) =>
+        other !== item &&
+        (ACTIVE.includes(other.status) || !!other.pendingDelivery) &&
+        (item.attachmentID > 0
+          ? other.attachmentID === item.attachmentID
+          : !!item.pendingDelivery &&
+            other.pendingDelivery?.plan.pdfPath ===
+              item.pendingDelivery.plan.pdfPath),
+    );
+  }
+
+  /** A failed preflight did not authorize any source or overwrite. Recheck
+   * against live bytes and obtain consent for missing cells only. */
+  async reinspect(
+    id: string,
+    confirm: (plan: OutputPlan) => boolean,
+  ): Promise<void> {
+    const item = this.find(id);
+    if (
+      !item ||
+      !this.deps.inspect ||
+      item.status !== "failed" ||
+      item.pendingDelivery ||
+      !item.needsInspection ||
+      this.conflicts(item)
+    )
+      return;
+    try {
+      const pdfPath = await this.deps.resolvePdfPath(item.attachmentID);
+      if (!pdfPath) throw new Error(QUEUE_ERROR_PDF_MISSING);
+      const checked = {
+        ...item,
+        output: { ...item.output, overwrite: false },
+        replaceIds: [],
+      };
+      const plan = await this.deps.inspect(checked, pdfPath);
+      if (
+        !validPlan(plan) ||
+        plan.sourceID !== item.attachmentID ||
+        plan.pdfPath !== pdfPath ||
+        plan.overwrite
+      )
+        throw new Error("Cannot verify source PDF");
+      if (
+        this.find(id) !== item ||
+        this.conflicts(item) ||
+        item.status !== "failed" ||
+        !item.needsInspection ||
+        !confirm(plan)
+      )
+        return;
+      item.source = previewSource(plan);
+      item.output = checked.output;
+      item.replaceIds = [];
+      delete item.needsInspection;
+      this.retry(id);
+    } catch (err) {
+      item.error = errorText(err);
+      this.changed();
+    }
+  }
+
   add(entries: QueueAddEntry[], settings: QueueAddSettings): QueueAddResult {
     const result: QueueAddResult = { added: 0, skipped: 0, duplicates: 0 };
     const pendingIDs = new Set(
       this.items
-        .filter((item) => ACTIVE.includes(item.status))
+        .filter(
+          (item) => ACTIVE.includes(item.status) || !!item.pendingDelivery,
+        )
         .map((item) => item.attachmentID),
     );
     // Admission is a transaction: a rejected preference write must not trim
@@ -424,11 +571,15 @@ export class TranslationQueue {
             ? "skipped"
             : "queued",
         ...(entry.preflightError
-          ? { error: entry.preflightError.slice(0, 1600) }
+          ? {
+              error: entry.preflightError.slice(0, 1600),
+              needsInspection: true,
+            }
           : {}),
         percent: 0,
         modelName: settings.modelName,
         providerId: settings.providerId,
+        routeStamp: settings.routeStamp,
         options: { ...settings.options },
         output: { ...settings.output },
         ...(entry.source ? { source: { ...entry.source } } : {}),
@@ -446,6 +597,7 @@ export class TranslationQueue {
       for (const id of skippedIds) settled.set(id, "skipped");
     }
     const next = this.trimHistory(items);
+    this.checkCapacity(next, settled);
     this.persist(next, settled); // throws to submit() before it removes the draft
     this.items = next;
     this.settled = settled;
@@ -471,6 +623,7 @@ export class TranslationQueue {
         /* the job reports its own end */
       }
     } else if (item.status === "queued" || item.status === "interrupted") {
+      this.discardCheckpoint(id);
       item.status = "cancelled";
       item.finishedAt = this.deps.now();
       this.settled.set(item.id, "cancelled");
@@ -500,7 +653,13 @@ export class TranslationQueue {
   }
 
   private requeueFailure(item: QueueItem): boolean {
-    if (item.status !== "failed" || this.current?.id === item.id) return false;
+    if (
+      item.status !== "failed" ||
+      this.current?.id === item.id ||
+      item.needsInspection ||
+      this.conflicts(item)
+    )
+      return false;
     this.settled.delete(item.id);
     item.status = "queued";
     item.error = undefined;
@@ -521,8 +680,13 @@ export class TranslationQueue {
   }
 
   /** Remove a document that is not running from the list. */
-  remove(id: string): void {
-    if (this.current?.id === id) return;
+  remove(id: string, abandonDelivery = false): void {
+    if (
+      this.current?.id === id ||
+      (this.find(id)?.pendingDelivery && !abandonDelivery)
+    )
+      return;
+    this.discardCheckpoint(id);
     this.items = this.items.filter((item) => item.id !== id);
     this.changed();
     this.pump();
@@ -542,7 +706,12 @@ export class TranslationQueue {
 
   /** Drop everything that is neither waiting nor running. */
   clearFinished(): void {
-    this.items = this.items.filter((item) => ACTIVE.includes(item.status));
+    this.items = this.items.filter(
+      (item) =>
+        ACTIVE.includes(item.status) ||
+        !!item.pendingDelivery ||
+        !!item.retainedDir,
+    );
     this.changed();
   }
 
@@ -600,7 +769,8 @@ export class TranslationQueue {
       if (
         excess > 0 &&
         !ACTIVE.includes(item.status) &&
-        !item.pendingDelivery
+        !item.pendingDelivery &&
+        !item.retainedDir
       ) {
         excess -= 1;
         return false;
@@ -622,6 +792,12 @@ export class TranslationQueue {
     this.items = stored.filter(isQueueItem).map((item) => ({
       ...item,
       status: item.status === "running" ? "interrupted" : item.status,
+      ...(item.status === "failed" &&
+      this.deps.inspect &&
+      !item.source &&
+      !item.pendingDelivery
+        ? { needsInspection: true }
+        : {}),
     }));
     // Never start spending the user's quota just because Zotero was opened.
     if (this.hasPending()) {
@@ -638,6 +814,32 @@ export class TranslationQueue {
             this.settled.set(entry[0], entry[1]);
         }
     }
+  }
+
+  assertDeliveryCapacity(plan: OutputPlan): void {
+    this.checkCapacity(this.items, this.settled, plan);
+  }
+
+  private checkCapacity(
+    items = this.items,
+    settled = this.settled,
+    plan?: OutputPlan,
+  ): void {
+    // Reserve the result manifest, all cell receipts, status transitions and
+    // the drain ledger before spending quota. Recheck before each new job.
+    const ledger = new Map(settled);
+    for (const row of items)
+      if (ACTIVE.includes(row.status)) ledger.set(row.id, "cancelled");
+    const bytes = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value)).length;
+    const reserve = Math.max(96 * 1024, plan ? bytes(plan) * 3 + 32 * 1024 : 0);
+    if (
+      bytes({ version: 1, items, settled: [...ledger] }) + reserve >=
+      1024 * 1024
+    )
+      throw new Error(
+        "Translation batch is too large to save safely. Clear finished rows or use a smaller batch.",
+      );
   }
 
   private persist(items = this.items, settled = this.settled): void {
@@ -663,8 +865,8 @@ export class TranslationQueue {
   private changed(): void {
     try {
       this.persist();
-    } catch {
-      /* Best effort for ordinary state; publication uses strict checkpoints. */
+    } catch (err) {
+      this.setPaused("user", errorText(err));
     }
     this.notify();
   }
@@ -694,7 +896,7 @@ export class TranslationQueue {
     }
     this.current = { id: next.id, handle: null };
     next.status = "running";
-    next.percent = filingOnly ? 100 : 0;
+    next.percent = filingOnly ? 99 : 0;
     this.deliveringId = filingOnly ? next.id : null;
     next.error = undefined;
     this.changed();
@@ -803,18 +1005,29 @@ export class TranslationQueue {
         }
         if (!this.deps.publish) throw new Error("Missing output publisher");
       }
+      try {
+        this.checkCapacity(this.items, this.settled, plan);
+      } catch (err) {
+        this.holdForSetup(item, "user", errorText(err));
+        return;
+      }
       outputDir = await this.deps.createOutputDir();
       if (item.status !== "running") return;
       if (plan && this.deps.prepareInput) {
         input = await this.deps.prepareInput(plan);
         if (item.status !== "running") return;
       }
+      const checkpoint =
+        this.checkpoints.get(item.id) ?? this.deps.createCheckpoint?.();
+      if (checkpoint) this.checkpoints.set(item.id, checkpoint);
       const handle = this.deps.startJob(
         {
+          ...(checkpoint ? { segmentCacheDir: checkpoint.dir } : {}),
           pdfPath: input?.pdfPath ?? pdfPath,
           outputDir,
           modelName: item.modelName,
           providerId: item.providerId,
+          routeStamp: item.routeStamp,
           options: plan
             ? {
                 ...item.options,
@@ -833,7 +1046,7 @@ export class TranslationQueue {
       if (item.status !== "running") return;
       if (outcome.status === "done") {
         this.deliveringId = item.id;
-        item.percent = 100;
+        item.percent = 99;
         this.notify();
       }
       keepOutput = await this.applyOutcome(item, outcome, outputDir, plan);
@@ -841,6 +1054,8 @@ export class TranslationQueue {
     } catch (err) {
       if (item.status === "running") this.fail(item, errorText(err));
     } finally {
+      // Keep only while an interruption or setup error can be resumed.
+      if (!ACTIVE.includes(item.status)) this.discardCheckpoint(item.id);
       // Input is a private temporary copy, never a staged translation.
       if (input) await input.dispose();
       if (outputDir && !keepOutput && !item.pendingDelivery) {
@@ -865,7 +1080,7 @@ export class TranslationQueue {
   private onJobEvent(item: QueueItem, event: TranslateEvent): void {
     if (event.type !== "progress" || item.status !== "running") return;
     const percent = Math.min(
-      100,
+      98,
       Math.max(item.percent, Math.round(Number(event.data.progress) || 0)),
     );
     const { current, total } = event.data;
@@ -910,7 +1125,12 @@ export class TranslationQueue {
         done: p.completed.length,
         total: expected.size,
       };
-      this.persist(); // Fail closed: no destination write without a checkpoint.
+      try {
+        this.persist();
+      } catch (err) {
+        this.setPaused("user", errorText(err));
+        throw err;
+      } // No destination write without a checkpoint.
       this.notify();
     };
     const safe = this.deps.validateStaging
@@ -970,6 +1190,7 @@ export class TranslationQueue {
     ];
     item.savedFiles = delivered.savedFiles;
     item.status = "done";
+    item.percent = 100;
     item.finishedAt = this.deps.now();
     this.settled.set(item.id, "done");
     delete item.pendingDelivery;
@@ -979,6 +1200,8 @@ export class TranslationQueue {
       this.persist();
     } catch (err) {
       item.status = "running";
+      item.percent = 99;
+      this.setPaused("user", errorText(err));
       item.pendingDelivery = p;
       item.retainedDir = p.dir;
       throw err;
@@ -1042,15 +1265,20 @@ export class TranslationQueue {
       errorLines.length,
       progress?.hasErrors ? 1 : 0,
     );
+    if (plan && progress?.outputReceipts)
+      plan.receipts = progress.outputReceipts;
+    const warningCount =
+      errorCount + Math.max(0, Number(progress?.warningCount) || 0);
     const blocker = publicationBlocker(progress);
     if (blocker) {
       const kept = `Output kept for inspection: ${outcome.outputFiles[0]}`;
       item.error = kept;
+      item.retainedDir = outputDir;
       this.holdForSetup(item, blocker.kind, `${kept}\n${blocker.detail}`);
       return true;
     }
     if (plan) {
-      item.warningCount = errorCount || undefined;
+      item.warningCount = warningCount || undefined;
       try {
         validateGeneratedManifest(plan, outcome.outputFiles);
         if (
@@ -1093,7 +1321,7 @@ export class TranslationQueue {
       item.status = "done";
       item.percent = 100;
       item.resultItemIDs = delivered.itemIDs;
-      item.warningCount = errorCount || undefined;
+      item.warningCount = warningCount || undefined;
       item.finishedAt = this.deps.now();
       this.settled.set(item.id, "done");
       return false;

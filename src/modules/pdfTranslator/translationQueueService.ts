@@ -1,3 +1,4 @@
+import { modelRouteStamp } from "../contextPanel/modelChoices";
 /* ---------------------------------------------------------------------------
  * pdfTranslator/translationQueueService.ts  –  The one queue, wired to Zotero
  *
@@ -10,6 +11,7 @@ import {
   getBoolPref,
   getPersistedTranslateModel,
   getPersistedTranslateProvider,
+  TRANSLATE_ROUTE_PREF,
   getStringPref,
   isSaveToOutputDirEnabled,
   readSavedTranslateOptions,
@@ -21,12 +23,15 @@ import {
   inspectTranslationOutputs,
   publishTranslationOutputs,
   verifyPlanSource,
+  verifyPinnedCopy,
   type OutputPlan,
   type TranslationOutputKind,
 } from "./translationOutputs";
 import {
   cleanQueueWorkspace,
+  createInputDirectory,
   createQueueWorkspace,
+  createSegmentCheckpoint,
   validateQueueWorkspace,
 } from "./queueWorkspace";
 import { isTranslationRunning, startTranslationJob } from "./translationJob";
@@ -52,24 +57,14 @@ export function writeBatchPreference(key: string, json: string): void {
  * setup. Give it a private same-basename copy, not the mutable linked path.
  * The fresh inspection already verified the source; recheck after the copy. */
 export async function prepareQueueInput(plan: OutputPlan) {
-  const dir = await IOUtils.createUniqueDirectory(
-    PathUtils.tempDir,
-    "aidea-queue-input",
-    0o700,
-  );
-  const pdfPath = PathUtils.join(dir, PathUtils.filename(plan.pdfPath));
-  const dispose = async () => {
-    try {
-      await IOUtils.remove(dir, { recursive: true, ignoreAbsent: true });
-    } catch (err) {
-      Zotero.logError(err);
-    }
-  };
+  const { dir, dispose } = await createInputDirectory();
   try {
+    const pdfPath = PathUtils.join(dir, PathUtils.filename(plan.pdfPath));
     await IOUtils.copy(plan.pdfPath, pdfPath, { noOverwrite: true });
     const copy = Zotero.File.pathToFile(pdfPath);
     if (copy.isSymlink() || !copy.isFile())
       throw new Error("Cannot pin the source PDF");
+    await verifyPinnedCopy(plan, pdfPath);
     await verifyPlanSource(plan);
     return { pdfPath, dispose };
   } catch (err) {
@@ -123,6 +118,7 @@ export function getTranslationQueue(): TranslationQueue {
     publish: publishTranslationOutputs,
     validateStaging: validateQueueWorkspace,
     createOutputDir: createQueueWorkspace,
+    createCheckpoint: createSegmentCheckpoint,
     removeDir: cleanQueueWorkspace,
     load: () => getStringPref(TRANSLATE_PREFS.queueState, ""),
     save: (json) =>
@@ -166,17 +162,26 @@ export function wantedFormats(
 export async function resolveQueueModel(): Promise<{
   modelName: string;
   providerId: string;
+  routeStamp?: string;
 }> {
   const modelName = getPersistedTranslateModel();
-  if (modelName) {
-    return { modelName, providerId: getPersistedTranslateProvider() };
-  }
-  // The tab falls back to the first available model when none was saved.
-  const { getModelChoices } =
+  const { getModelChoices, boundChoice } =
     await import("../contextPanel/setupHandlers/controllers/modelSelectionController");
-  const first = getModelChoices().choices[0];
+  const { choices } = getModelChoices();
+  const provider = getPersistedTranslateProvider();
+  const first = modelName
+    ? boundChoice(
+        choices,
+        modelName,
+        provider,
+        getStringPref(TRANSLATE_ROUTE_PREF),
+      )
+    : provider
+      ? undefined
+      : choices[0];
   return {
     modelName: first?.model || "",
     providerId: first?.providerId || "",
+    routeStamp: modelRouteStamp(first),
   };
 }

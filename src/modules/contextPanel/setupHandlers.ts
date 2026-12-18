@@ -1,3 +1,6 @@
+import { modelRouteStamp } from "./modelChoices";
+import { installPanelFontShortcuts } from "./panelFontShortcuts";
+import { bindPanelConversation } from "./chatScroll";
 import {
   searchMentionSources,
   snapshotMention,
@@ -16,11 +19,6 @@ import {
   INLINE_CONTEXT_COLLAPSE_THRESHOLD,
   MAX_SELECTED_IMAGES,
   MAX_SELECTED_PAPER_CONTEXTS,
-  FONT_SCALE_MIN_PERCENT,
-  FONT_SCALE_MAX_PERCENT,
-  FONT_SCALE_STEP_PERCENT,
-  FONT_SCALE_DEFAULT_PERCENT,
-  SELECT_TEXT_EXPANDED_LABEL,
   SELECT_TEXT_COMPACT_LABEL,
   SCREENSHOT_COMPACT_LABEL,
   UPLOAD_FILE_EXPANDED_LABEL,
@@ -29,15 +27,14 @@ import {
   ACTION_LAYOUT_DROPDOWN_ICON_WIDTH_PX,
   ACTION_LAYOUT_MODEL_WRAP_MIN_CHARS,
   ACTION_LAYOUT_MODEL_FULL_MAX_LINES,
-  MODEL_PROFILE_ORDER,
   GLOBAL_HISTORY_LIMIT,
-  PAPER_CONVERSATION_KEY_BASE,
   PAPER_HISTORY_LIMIT,
   config,
 } from "./constants";
 import {
   selectedModelCache,
   selectedModelProviderCache,
+  selectedModelRouteCache,
   selectedImageCache,
   selectedFileAttachmentCache,
   selectedImagePreviewExpandedCache,
@@ -47,8 +44,6 @@ import {
   selectedPaperPreviewExpandedCache,
   cancelPanelRequest,
   isPanelGenerating,
-  panelFontScalePercent,
-  setPanelFontScalePercent,
   responseMenuTarget,
   setResponseMenuTarget,
   promptMenuTarget,
@@ -72,19 +67,13 @@ import {
   normalizeSelectedTextSource,
 } from "./textUtils";
 import { normalizeSelectedTextPaperContexts } from "./normalizers";
-import {
-  positionMenuBelowButton,
-  positionMenuAtPointer,
-} from "./menuPositioning";
+import { positionMenuBelowButton } from "./menuPositioning";
 import {
   getApiProfiles,
   getPrimaryConnectionMode,
   getSelectedProfileForItem,
   applyPanelFontScale,
   applyPanelTypography,
-  getLastUsedModelProfileKey,
-  setLastUsedModelProfileKey,
-  getStringPref,
   persistFileAttachmentState,
   getPanelContentHeight,
   setPanelContentHeight,
@@ -95,7 +84,7 @@ import {
   sendQuestion,
   refreshChat,
   syncUserContextAlignmentWidths,
-  getConversationKey,
+  getConversationKey as resolveConversationKey,
   ensureConversationLoaded,
   persistChatScrollSnapshot,
   isScrollUpdateSuspended,
@@ -144,7 +133,6 @@ import {
 } from "./attachmentStorage";
 import {
   clearConversation as clearStoredConversation,
-  isChatHistoryClearing,
   cloneActivePathPrefixToConversation,
   createGlobalConversation,
   citationModeListeners,
@@ -152,13 +140,12 @@ import {
   getConversationCitationsEnabled,
   setConversationCitationsEnabled,
   createPaperConversation,
-  deleteAllGlobalConversationsByLibrary,
   deleteGlobalConversation,
-  deletePaperConversation,
+  removeChatConversations,
+  onConversationRemoved,
   getGlobalConversation,
   getGlobalConversationUserTurnCount,
   getLatestEmptyGlobalConversation,
-  getLatestPaperConversation,
   getPaperConversationUserTurnCount,
   listGlobalConversations,
   listPaperConversations,
@@ -171,7 +158,6 @@ import {
 } from "../../utils/chatStore";
 import {
   ATTACHMENT_GC_MIN_AGE_MS,
-  clearOwnerAttachmentRefs,
   collectAndDeleteUnreferencedBlobs,
 } from "../../utils/attachmentRefStore";
 import type { PaperContextRef } from "./types";
@@ -235,8 +221,6 @@ import {
   getSelectedModelInfo as getSelectedModelInfoFromController,
   persistModelName,
   persistModelProvider,
-  getPersistedModelName,
-  pickBestDefaultModel,
 } from "./setupHandlers/controllers/modelSelectionController";
 import {
   formatReasoningEffort,
@@ -384,7 +368,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     chatBox,
     scrollBottomBtn,
     settingScroll,
-    settingConsole,
     contentWrapper,
     bottomWrapper,
     panelRoot,
@@ -541,6 +524,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const composeHook: { save: (() => void) | null } = { save: null };
 
   // Compute conversation key early so all closures can reference it.
+  const getConversationKey = (current: Zotero.Item) =>
+    resolveConversationKey(current, body);
+  const composeKey = () => conversationKey ?? item?.id ?? 0;
   let conversationKey = item ? getConversationKey(item) : null;
   const getTextContextConversationKey = (): number | null =>
     Number.isFinite(conversationKey) && (conversationKey as number) > 0
@@ -617,8 +603,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         refreshCitationMode(key);
       }
     };
-  const syncConversationIdentity = () => {
-    conversationKey = item ? getConversationKey(item) : null;
+  let deletedSelection: number | undefined;
+  const syncConversationIdentity = (nextKey?: number) => {
+    deletedSelection = undefined;
+    conversationKey = item ? (nextKey ?? resolveConversationKey(item)) : null;
+    if (item && conversationKey)
+      bindPanelConversation(body, item, conversationKey);
     syncCitationToggle();
     renderMentionChips();
     panelRoot.dataset.itemId =
@@ -771,7 +761,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   // handler on chatBox already keeps the snapshot up to date for programmatic
   // scroll changes.
 
-  let retryMenuAnchor: HTMLButtonElement | null = null;
   const closeResponseMenu = () => {
     if (responseMenu) responseMenu.style.display = "none";
     setResponseMenuTarget(null);
@@ -799,7 +788,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     Boolean(historyMenu && historyMenu.style.display !== "none");
   const closeRetryModelMenu = () => {
     setFloatingMenuOpen(retryModelMenu, RETRY_MODEL_MENU_OPEN_CLASS, false);
-    retryMenuAnchor = null;
   };
 
   // Show floating "Quote" action when selecting assistant response text.
@@ -1216,9 +1204,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           if (status) setStatus(status, EDIT_STALE_STATUS_TEXT, "error");
           return;
         }
-        const generation = getComposeHistoryGeneration();
+        const generation = getComposeHistoryGeneration(conversationKey);
         const latest = await getLatestEditablePair();
-        if (generation !== getComposeHistoryGeneration()) return;
+        if (generation !== getComposeHistoryGeneration(conversationKey)) return;
         if (!latest) {
           activeEditSession = null;
           if (status) setStatus(status, i18n.noEditableLatestPrompt, "error");
@@ -1280,7 +1268,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         // Do NOT restore paper contexts from history — they may reference
         // stale Zotero items.  Let the system auto-detect the currently
         // focused PDF via resolveContextSourceItem() instead.
-        clearSelectedPaperState(item.id);
+        clearSelectedPaperState(composeKey());
 
         const restoredFiles = (
           Array.isArray(pair.userMessage.attachments)
@@ -1327,10 +1315,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           (f) => f.storedPath || f.textContent,
         );
         if (validFiles.length) {
-          selectedFileAttachmentCache.set(item.id, validFiles);
-          selectedFilePreviewExpandedCache.set(item.id, false);
+          selectedFileAttachmentCache.set(composeKey(), validFiles);
+          selectedFilePreviewExpandedCache.set(composeKey(), false);
         } else {
-          clearSelectedFileState(item.id);
+          clearSelectedFileState(composeKey());
         }
 
         const restoredImages = Array.isArray(pair.userMessage.screenshotImages)
@@ -1341,11 +1329,11 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
               .slice(0, MAX_SELECTED_IMAGES)
           : [];
         if (restoredImages.length) {
-          selectedImageCache.set(item.id, restoredImages);
-          selectedImagePreviewExpandedCache.set(item.id, false);
-          selectedImagePreviewActiveIndexCache.set(item.id, 0);
+          selectedImageCache.set(composeKey(), restoredImages);
+          selectedImagePreviewExpandedCache.set(composeKey(), false);
+          selectedImagePreviewActiveIndexCache.set(composeKey(), 0);
         } else {
-          clearSelectedImageState(item.id);
+          clearSelectedImageState(composeKey());
         }
 
         updatePaperPreviewPreservingScroll();
@@ -1381,7 +1369,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         e.preventDefault();
         e.stopPropagation();
         if (!item) return;
-        await ensureConversationLoaded(item);
+        await ensureConversationLoaded(item, getConversationKey(item));
         const conversationKey = getConversationKey(item);
         const history = chatHistory.get(conversationKey) || [];
         const payload = await buildValidatedChatHistoryNotePayload(
@@ -1407,7 +1395,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         closeExportMenu();
         if (!currentItem) return;
         try {
-          await ensureConversationLoaded(currentItem);
+          await ensureConversationLoaded(
+            currentItem,
+            getConversationKey(currentItem),
+          );
           const conversationKey = getConversationKey(currentItem);
           const history = chatHistory.get(conversationKey) || [];
           const payload = await buildValidatedChatHistoryNotePayload(history);
@@ -1455,7 +1446,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       close: closeExportMenu,
       refreshed: async () => {
         if (item) {
-          await ensureConversationLoaded(item);
+          await ensureConversationLoaded(item, getConversationKey(item));
           refreshChat(body, item);
         }
       },
@@ -1522,9 +1513,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     itemId: number,
     textContextKey: number = itemId,
   ) => {
-    clearSelectedImageState(itemId);
-    clearSelectedPaperState(itemId);
-    clearSelectedFileState(itemId);
+    clearSelectedImageState(textContextKey);
+    clearSelectedPaperState(textContextKey);
+    clearSelectedFileState(textContextKey);
     clearSelectedTextState(textContextKey);
   };
   const runWithChatScrollGuard = (fn: () => void) => {
@@ -1599,7 +1590,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
 
     if (imagePreview?.classList.contains("expanded")) {
       const imageCount = item
-        ? (selectedImageCache.get(item.id) || []).length
+        ? (selectedImageCache.get(composeKey()) || []).length
         : 0;
       const preferredWidth = imageCount * 210 + 24;
       positionContextPopup(
@@ -1643,7 +1634,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     "Edit target changed. Please edit latest prompt again.";
   const getLatestEditablePair = async () => {
     if (!item) return null;
-    await ensureConversationLoaded(item);
+    await ensureConversationLoaded(item, getConversationKey(item));
     const key = getConversationKey(item);
     const history = chatHistory.get(key) || [];
     const pair = findLatestRetryPair(history);
@@ -1676,7 +1667,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     if (!item) return false;
     if (!isGlobalMode()) return true;
     const selectedPapers = normalizePaperContextEntries(
-      selectedPaperContextCache.get(item.id) || [],
+      selectedPaperContextCache.get(composeKey()) || [],
     );
     if (selectedPapers.length > 0) return true;
     if (resolveAutoLoadedPaperContext()) return true;
@@ -1806,7 +1797,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const updatePaperPreview = () => {
     if (!item || !paperPreview || !paperPreviewList) return;
     let selectedPapers = normalizePaperContextEntries(
-      selectedPaperContextCache.get(item.id) || [],
+      selectedPaperContextCache.get(composeKey()) || [],
     );
     const autoLoadedPaperContext = resolveAutoLoadedPaperContext();
 
@@ -1860,17 +1851,17 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       if (paperPreviewExpandedList) {
         paperPreviewExpandedList.innerHTML = "";
       }
-      clearSelectedPaperState(item.id);
+      clearSelectedPaperState(composeKey());
       refreshInputPlaceholder();
       return;
     }
     if (selectedPapers.length) {
-      selectedPaperContextCache.set(item.id, selectedPapers);
+      selectedPaperContextCache.set(composeKey(), selectedPapers);
     } else {
-      clearSelectedPaperState(item.id);
+      clearSelectedPaperState(composeKey());
     }
     const paperPanelWasExpanded =
-      selectedPaperPreviewExpandedCache.get(item.id) === true;
+      selectedPaperPreviewExpandedCache.get(composeKey()) === true;
     paperPreview.style.display = "contents";
     paperPreviewList.style.display = "contents";
     paperPreviewList.innerHTML = "";
@@ -2078,7 +2069,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       shouldCollapsePaperChips
     ) {
       const paperExpanded = paperPanelWasExpanded;
-      selectedPaperPreviewExpandedCache.set(item.id, paperExpanded);
+      selectedPaperPreviewExpandedCache.set(composeKey(), paperExpanded);
       paperPreview.classList.toggle("expanded", paperExpanded);
       paperPreview.classList.toggle("collapsed", !paperExpanded);
       paperPreviewExpanded.hidden = !paperExpanded;
@@ -2145,15 +2136,15 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         e.stopPropagation();
         if (!item) return;
         const nextExpanded =
-          selectedPaperPreviewExpandedCache.get(item.id) !== true;
-        selectedPaperPreviewExpandedCache.set(item.id, nextExpanded);
+          selectedPaperPreviewExpandedCache.get(composeKey()) !== true;
+        selectedPaperPreviewExpandedCache.set(composeKey(), nextExpanded);
         if (nextExpanded) {
           const textContextKey = getTextContextConversationKey();
           if (textContextKey) {
             setSelectedTextExpandedIndex(textContextKey, null);
           }
-          selectedImagePreviewExpandedCache.set(item.id, false);
-          selectedFilePreviewExpandedCache.set(item.id, false);
+          selectedImagePreviewExpandedCache.set(composeKey(), false);
+          selectedFilePreviewExpandedCache.set(composeKey(), false);
           fileCategoryExpandedCache.get(item.id)?.clear();
         }
         updateFilePreview();
@@ -2173,7 +2164,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         );
       }
     } else {
-      selectedPaperPreviewExpandedCache.set(item.id, false);
+      selectedPaperPreviewExpandedCache.set(composeKey(), false);
       paperPreview.classList.remove("expanded", "collapsed");
       if (paperPreviewExpanded) {
         paperPreviewExpanded.hidden = true;
@@ -2211,7 +2202,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     // Always clear previous inline chips first
     clearInlineFileChips();
 
-    const files = selectedFileAttachmentCache.get(item.id) || [];
+    const files = selectedFileAttachmentCache.get(composeKey()) || [];
     const filePreviewHeader = filePreview.querySelector(
       "#llm-file-context-header",
     ) as HTMLElement | null;
@@ -2226,7 +2217,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       filePreviewMeta.setAttribute("aria-expanded", "false");
       filePreviewMeta.title = getPanelI18n().pinFilesPanel;
       filePreviewList.innerHTML = "";
-      clearSelectedFileState(item.id);
+      clearSelectedFileState(composeKey());
       fileCategoryExpandedCache.delete(item.id);
       return;
     }
@@ -2239,13 +2230,13 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      const currentFiles = selectedFileAttachmentCache.get(item.id) || [];
+      const currentFiles = selectedFileAttachmentCache.get(composeKey()) || [];
       const removedEntry = currentFiles[index];
       const nextFiles = currentFiles.filter((_entry, i) => i !== index);
       if (nextFiles.length) {
-        selectedFileAttachmentCache.set(item.id, nextFiles);
+        selectedFileAttachmentCache.set(composeKey(), nextFiles);
       } else {
-        clearSelectedFileState(item.id);
+        clearSelectedFileState(composeKey());
       }
       // Persist current file state so removals survive Zotero restarts.
       // Skip in reader mode — reader file state is session-only.
@@ -2277,14 +2268,14 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      const currentFiles = selectedFileAttachmentCache.get(item.id) || [];
+      const currentFiles = selectedFileAttachmentCache.get(composeKey()) || [];
       const removeSet = new Set(indices);
       const removed = indices.map((i) => currentFiles[i]).filter(Boolean);
       const nextFiles = currentFiles.filter((_, i) => !removeSet.has(i));
       if (nextFiles.length) {
-        selectedFileAttachmentCache.set(item.id, nextFiles);
+        selectedFileAttachmentCache.set(composeKey(), nextFiles);
       } else {
-        clearSelectedFileState(item.id);
+        clearSelectedFileState(composeKey());
       }
       // Persist current file state so group removals survive Zotero restarts.
       // Skip in reader mode — reader file state is session-only.
@@ -2484,8 +2475,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           if (textContextKey) {
             setSelectedTextExpandedIndex(textContextKey, null);
           }
-          selectedImagePreviewExpandedCache.set(item.id, false);
-          selectedPaperPreviewExpandedCache.set(item.id, false);
+          selectedImagePreviewExpandedCache.set(composeKey(), false);
+          selectedPaperPreviewExpandedCache.set(composeKey(), false);
         }
         updatePaperPreview();
         updateSelectedTextPreview();
@@ -2532,7 +2523,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     });
 
     // ── Show card container if any category group is expanded ──
-    selectedFilePreviewExpandedCache.set(item.id, hasExpandedGroup);
+    selectedFilePreviewExpandedCache.set(composeKey(), hasExpandedGroup);
 
     if (hasExpandedGroup) {
       filePreview.style.display = "flex";
@@ -2631,20 +2622,20 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     const { currentModel } = getSelectedModelInfo();
     const screenshotUnsupported = isScreenshotUnsupportedModel(currentModel);
     const screenshotDisabledHint = getScreenshotDisabledHint(currentModel);
-    let selectedImages = selectedImageCache.get(item.id) || [];
+    let selectedImages = selectedImageCache.get(composeKey()) || [];
     if (screenshotUnsupported && selectedImages.length) {
-      clearSelectedImageState(item.id);
+      clearSelectedImageState(composeKey());
       selectedImages = [];
     }
     if (selectedImages.length) {
       const imageCount = selectedImages.length;
-      let expanded = selectedImagePreviewExpandedCache.get(item.id);
+      let expanded = selectedImagePreviewExpandedCache.get(composeKey());
       if (typeof expanded !== "boolean") {
         expanded = false;
-        selectedImagePreviewExpandedCache.set(item.id, false);
+        selectedImagePreviewExpandedCache.set(composeKey(), false);
       }
 
-      let activeIndex = selectedImagePreviewActiveIndexCache.get(item.id);
+      let activeIndex = selectedImagePreviewActiveIndexCache.get(composeKey());
       if (typeof activeIndex !== "number" || !Number.isFinite(activeIndex)) {
         activeIndex = imageCount - 1;
       }
@@ -2652,7 +2643,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         0,
         Math.min(imageCount - 1, Math.floor(activeIndex)),
       );
-      selectedImagePreviewActiveIndexCache.set(item.id, activeIndex);
+      selectedImagePreviewActiveIndexCache.set(composeKey(), activeIndex);
 
       previewMeta.textContent = getPanelI18n().figureCount(
         imageCount,
@@ -2695,9 +2686,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           e.preventDefault();
           e.stopPropagation();
           if (!item) return;
-          selectedImagePreviewActiveIndexCache.set(item.id, index);
-          if (selectedImagePreviewExpandedCache.get(item.id) !== true) {
-            selectedImagePreviewExpandedCache.set(item.id, true);
+          selectedImagePreviewActiveIndexCache.set(composeKey(), index);
+          if (selectedImagePreviewExpandedCache.get(composeKey()) !== true) {
+            selectedImagePreviewExpandedCache.set(composeKey(), true);
           }
           updateImagePreviewPreservingScroll();
         });
@@ -2716,22 +2707,22 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           e.preventDefault();
           e.stopPropagation();
           if (!item) return;
-          const currentImages = selectedImageCache.get(item.id) || [];
+          const currentImages = selectedImageCache.get(composeKey()) || [];
           if (index < 0 || index >= currentImages.length) return;
           const nextImages = currentImages.filter((_, i) => i !== index);
           if (nextImages.length) {
-            selectedImageCache.set(item.id, nextImages);
+            selectedImageCache.set(composeKey(), nextImages);
             let nextActive =
-              selectedImagePreviewActiveIndexCache.get(item.id) || 0;
+              selectedImagePreviewActiveIndexCache.get(composeKey()) || 0;
             if (index < nextActive) {
               nextActive -= 1;
             }
             if (nextActive >= nextImages.length) {
               nextActive = nextImages.length - 1;
             }
-            selectedImagePreviewActiveIndexCache.set(item.id, nextActive);
+            selectedImagePreviewActiveIndexCache.set(composeKey(), nextActive);
           } else {
-            clearSelectedImageState(item.id);
+            clearSelectedImageState(composeKey());
           }
           updateImagePreviewPreservingScroll();
           if (status) {
@@ -2766,7 +2757,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       previewMeta.classList.remove("expanded");
       previewMeta.setAttribute("aria-expanded", "false");
       previewMeta.title = getPanelI18n().pinFiguresPanel;
-      clearSelectedImageState(item.id);
+      clearSelectedImageState(composeKey());
       screenshotBtn.disabled = screenshotUnsupported;
       screenshotBtn.title = screenshotUnsupported
         ? screenshotDisabledHint
@@ -3296,8 +3287,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       libraryID,
       normalizedConversationKey,
     );
+    composeDraft.flush();
     item = nextItem;
-    syncConversationIdentity();
+    syncConversationIdentity(normalizedConversationKey);
+    composeDraft.restore();
     activeEditSession = null;
     closePaperPicker();
     closePromptMenu();
@@ -3305,7 +3298,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     closeRetryModelMenu();
     closeExportMenu();
     closeHistoryMenu();
-    await ensureConversationLoaded(item);
+    await ensureConversationLoaded(item, getConversationKey(item));
     refreshChatPreservingScroll();
     resetComposePreviewUI();
     updateModelButton();
@@ -3323,169 +3316,35 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     await switchGlobalConversation(target.conversationKey);
   };
 
-  const resolveFallbackAfterGlobalDelete = async (
-    libraryID: number,
-    deletedConversationKey: number,
-  ): Promise<HistorySwitchTarget> => {
-    let remainingHistorical: Awaited<
-      ReturnType<typeof listGlobalConversations>
-    > = [];
-    try {
-      remainingHistorical = await listGlobalConversations(
-        libraryID,
-        GLOBAL_HISTORY_LIMIT,
-        false,
-      );
-    } catch (err) {
-      ztoolkit.log(
-        "LLM: Failed to load fallback global history candidates",
-        err,
-      );
-    }
-    for (const entry of remainingHistorical) {
-      const candidateKey = Number(entry.conversationKey);
-      if (!Number.isFinite(candidateKey) || candidateKey <= 0) continue;
-      const normalizedKey = Math.floor(candidateKey);
-      if (normalizedKey === deletedConversationKey) continue;
-      if (pendingHistoryDeletionKeys.has(normalizedKey)) continue;
-      return { kind: "global", conversationKey: normalizedKey };
-    }
-    if (basePaperItem) {
-      const activeKey = activePaperConversationByItem.get(basePaperItem.id);
-      if (activeKey && activeKey > 0) {
-        return { kind: "paper", conversationKey: activeKey };
-      }
-    }
-
-    const isEmptyDraft = async (conversationKey: number): Promise<boolean> => {
-      if (!Number.isFinite(conversationKey) || conversationKey <= 0)
-        return false;
-      const normalizedKey = Math.floor(conversationKey);
-      if (normalizedKey === deletedConversationKey) return false;
-      if (pendingHistoryDeletionKeys.has(normalizedKey)) return false;
-      try {
-        const count = await getGlobalConversationUserTurnCount(normalizedKey);
-        return count === 0;
-      } catch (err) {
-        ztoolkit.log(
-          "LLM: Failed to inspect draft candidate user turn count",
-          err,
-        );
-        return false;
-      }
-    };
-
-    let candidateDraftKey = Number(
-      activeGlobalConversationByLibrary.get(libraryID),
-    );
-    if (!(await isEmptyDraft(candidateDraftKey))) {
-      candidateDraftKey = 0;
-      try {
-        const latestEmpty = await getLatestEmptyGlobalConversation(libraryID);
-        const latestEmptyKey = Number(latestEmpty?.conversationKey || 0);
-        if (await isEmptyDraft(latestEmptyKey)) {
-          candidateDraftKey = Math.floor(latestEmptyKey);
-        }
-      } catch (err) {
-        ztoolkit.log("LLM: Failed to load latest empty draft candidate", err);
-      }
-    }
-    if (candidateDraftKey > 0) {
-      return {
-        kind: "global",
-        conversationKey: Math.floor(candidateDraftKey),
-      };
-    }
-
-    let createdDraftKey = 0;
-    try {
-      createdDraftKey = await createGlobalConversation(libraryID);
-    } catch (err) {
-      ztoolkit.log("LLM: Failed to create fallback draft conversation", err);
-    }
-    if (createdDraftKey > 0) {
-      ztoolkit.log("LLM: Fallback target created new draft", {
-        libraryID,
-        conversationKey: createdDraftKey,
-      });
-      return {
-        kind: "global",
-        conversationKey: Math.floor(createdDraftKey),
-      };
-    }
-    return null;
-  };
-
-  const clearPendingDeletionCaches = (conversationKey: number) => {
-    chatHistory.delete(conversationKey);
-    loadedConversationKeys.delete(conversationKey);
-    selectedModelCache.delete(conversationKey);
-    clearTransientComposeStateForItem(conversationKey);
-  };
-
-  const finalizeConversationDeletion = async (
-    pending: PendingHistoryDeletion,
-  ): Promise<void> => {
-    const conversationKey = pending.conversationKey;
-    if (pending.kind === "global") {
-      const rememberedKey = Number(
-        activeGlobalConversationByLibrary.get(pending.libraryID),
-      );
-      if (
-        Number.isFinite(rememberedKey) &&
-        Math.floor(rememberedKey) === conversationKey
-      ) {
-        activeGlobalConversationByLibrary.delete(pending.libraryID);
-      }
-    } else {
-      // Paper: remove from activePaperConversationByItem if it matches
-      for (const [itemId, pKey] of activePaperConversationByItem.entries()) {
-        if (pKey === conversationKey) {
-          activePaperConversationByItem.delete(itemId);
-        }
-      }
-    }
-    clearPendingDeletionCaches(conversationKey);
-    let hasError = false;
-    try {
-      await clearStoredConversation(conversationKey);
-    } catch (err) {
-      hasError = true;
-      ztoolkit.log("LLM: Failed to clear deleted history conversation", err);
-    }
-    try {
-      await clearOwnerAttachmentRefs("conversation", conversationKey);
-    } catch (err) {
-      hasError = true;
-      ztoolkit.log("LLM: Failed to clear deleted history attachment refs", err);
-    }
-    try {
-      await removeConversationAttachmentFiles(conversationKey);
-    } catch (err) {
-      hasError = true;
-      ztoolkit.log(
-        "LLM: Failed to remove deleted history attachment files",
-        err,
-      );
-    }
-    try {
-      if (pending.kind === "paper") {
-        await deletePaperConversation(conversationKey);
-      } else {
-        await deleteGlobalConversation(conversationKey);
-      }
-    } catch (err) {
-      hasError = true;
-      ztoolkit.log("LLM: Failed to delete history conversation", err);
-    }
-    scheduleAttachmentGc();
-    if (hasError && status) {
+  const reportDeleteError = (error: unknown) => {
+    ztoolkit.log("AIdea: history change rolled back", error);
+    if (status)
       setStatus(
         status,
-        "Failed to fully delete conversation. Check logs.",
+        `Could not clear history / 未能清空历史记录。${error instanceof Error ? error.message : ""}`,
         "error",
       );
+  };
+  const removeLegacyFiles = async (key: number) => {
+    try {
+      await removeConversationAttachmentFiles(key);
+    } catch (error) {
+      ztoolkit.log("AIdea: legacy files retained after deletion", error);
     }
+  };
+  const deleteEntries = async (
+    entries: readonly { conversationKey: number; kind: "global" | "paper" }[],
+  ) => {
+    try {
+      await removeChatConversations(entries);
+    } catch (error) {
+      reportDeleteError(error);
+      return false;
+    }
+    for (const { conversationKey: key } of entries)
+      await removeLegacyFiles(key);
+    scheduleAttachmentGc();
+    return true;
   };
 
   const clearPendingHistoryDeletion = (
@@ -3514,7 +3373,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       libraryID: pending.libraryID,
       title: pending.title,
     });
-    await finalizeConversationDeletion(pending);
+    await deleteEntries([pending]);
     pendingHistoryDeletionKeys.delete(pending.conversationKey);
     await refreshGlobalHistoryHeader();
   };
@@ -3651,110 +3510,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
 
     if (!entriesToDelete.length) return;
 
-    const globalEntries = entriesToDelete.filter((e) => e.kind === "global");
-    const paperEntries = entriesToDelete.filter((e) => e.kind === "paper");
-
-    if (globalEntries.length) {
-      if (
-        globalEntries.length ===
-        latestConversationHistory.filter(
-          (e) => e.kind === "global" && e.deletable,
-        ).length
-      ) {
-        // All globals — use fast batch delete (but we need to exclude pinned ones that are kept)
-        // Since we only call this for entries we want to delete, do individual deletes to handle partial
-        for (const entry of globalEntries) {
-          clearPendingDeletionCaches(entry.conversationKey);
-          try {
-            await clearStoredConversation(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await clearOwnerAttachmentRefs(
-              "conversation",
-              entry.conversationKey,
-            );
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await removeConversationAttachmentFiles(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await deleteGlobalConversation(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          if (
-            activeGlobalConversationByLibrary.get(libraryID) ===
-            entry.conversationKey
-          ) {
-            activeGlobalConversationByLibrary.delete(libraryID);
-          }
-        }
-      } else {
-        for (const entry of globalEntries) {
-          clearPendingDeletionCaches(entry.conversationKey);
-          try {
-            await clearStoredConversation(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await clearOwnerAttachmentRefs(
-              "conversation",
-              entry.conversationKey,
-            );
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await removeConversationAttachmentFiles(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          try {
-            await deleteGlobalConversation(entry.conversationKey);
-          } catch (_err) {
-            /* best-effort */
-          }
-          if (
-            activeGlobalConversationByLibrary.get(libraryID) ===
-            entry.conversationKey
-          ) {
-            activeGlobalConversationByLibrary.delete(libraryID);
-          }
-        }
-      }
-    }
-
-    for (const entry of paperEntries) {
-      clearPendingDeletionCaches(entry.conversationKey);
-      try {
-        await clearStoredConversation(entry.conversationKey);
-      } catch (_err) {
-        /* best-effort */
-      }
-      try {
-        await clearOwnerAttachmentRefs("conversation", entry.conversationKey);
-      } catch (_err) {
-        /* best-effort */
-      }
-      try {
-        await removeConversationAttachmentFiles(entry.conversationKey);
-      } catch (_err) {
-        /* best-effort */
-      }
-      try {
-        await deletePaperConversation(entry.conversationKey);
-      } catch (_err) {
-        /* best-effort */
-      }
-    }
-    scheduleAttachmentGc();
+    if (!(await deleteEntries(entriesToDelete))) return;
 
     // Switch to a fresh conversation
     if (tabType === "reader" && item) {
@@ -4013,8 +3769,11 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   // ── Paper conversation switching (Reader multi-history) ──
   const switchPaperConversation = async (nextPaperKey: number) => {
     if (!item) return;
+    composeDraft.flush();
+    if (basePaperItem) item = basePaperItem;
     activePaperConversationByItem.set(item.id, nextPaperKey);
-    syncConversationIdentity();
+    syncConversationIdentity(nextPaperKey);
+    composeDraft.restore();
     activeEditSession = null;
     closePaperPicker();
     closePromptMenu();
@@ -4022,7 +3781,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     closeRetryModelMenu();
     closeExportMenu();
     closeHistoryMenu();
-    await ensureConversationLoaded(item);
+    await ensureConversationLoaded(item, getConversationKey(item));
     refreshChatPreservingScroll();
     resetComposePreviewUI();
     updateModelButton();
@@ -4060,8 +3819,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
 
     // Check if the current paper conversation is empty (no user turns).
     // If so, just reuse it instead of creating a new one.
-    const currentPaperKey = activePaperConversationByItem.get(currentItemId);
-    if (currentPaperKey && currentPaperKey > 0) {
+    const currentPaperKey = getConversationKey(item);
+    if (
+      currentPaperKey &&
+      currentPaperKey > 0 &&
+      deletedSelection !== currentPaperKey
+    ) {
       try {
         const turnCount =
           await getPaperConversationUserTurnCount(currentPaperKey);
@@ -4106,17 +3869,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       return;
     }
 
-    clearTransientComposeStateForItem(
-      currentItemId,
-      currentPaperKey || currentItemId,
-    );
-    resetComposePreviewUI();
     closeHistoryMenu();
     closeExportMenu();
     closePromptMenu();
     closePaperPicker();
-    clearDraftInput();
-    clearComposeState();
     activeEditSession = null;
 
     await switchPaperConversation(newKey);
@@ -4464,13 +4220,12 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
 
   /** Reasoning capability and saved choice for the selected chat model. */
   const getChatReasoningTarget = () => {
-    const { choices, currentModel, currentProvider } = getSelectedModelInfo();
+    const { choices, currentModel, currentProviderId } = getSelectedModelInfo();
     const entry = choices.find(
       (choice) =>
         choice.model.trim().toLowerCase() ===
           currentModel.trim().toLowerCase() &&
-        (choice.provider || "").toLowerCase() ===
-          (currentProvider || "").toLowerCase(),
+        (choice.providerId || "") === currentProviderId,
     );
     const providerId = entry?.providerId || "";
     const model = entry?.model || currentModel;
@@ -4568,16 +4323,16 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         ) {
           return labels.chatReadinessCustomConfig;
         }
-        return "";
-      }
-      const primaryProfile = getApiProfiles().primary;
-      if (
-        getCustomEndpointMissingFields(
-          primaryProfile.apiBase,
-          primaryProfile.model,
-        ).length
-      ) {
-        return labels.chatReadinessCustomConfig;
+      } else {
+        const primaryProfile = getApiProfiles().primary;
+        if (
+          getCustomEndpointMissingFields(
+            primaryProfile.apiBase,
+            primaryProfile.model,
+          ).length
+        ) {
+          return labels.chatReadinessCustomConfig;
+        }
       }
     }
     const { choices, currentModel } = getSelectedModelInfo();
@@ -4869,7 +4624,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
 
     const uploadSlot = uploadBtn?.parentElement as HTMLElement | null;
     const selectTextSlot = selectTextBtn?.parentElement as HTMLElement | null;
-    const screenshotSlot = screenshotBtn?.parentElement as HTMLElement | null;
     const sendSlot = sendBtn?.parentElement as HTMLElement | null;
 
     const getModelWidth = (mode: ModelLabelMode) => {
@@ -5133,13 +4887,19 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       const { choices, currentModel } = getSelectedModelInfo();
       const hasSecondary = choices.length > 1;
       const hasModels = choices.length > 0 && Boolean(currentModel.trim());
-      modelBtn.dataset.modelLabel = hasModels ? currentModel : "No models";
+      modelBtn.dataset.modelLabel = hasModels
+        ? currentModel
+        : choices.length
+          ? i18n.modelSelectHint
+          : i18n.modelNoModels;
       modelBtn.dataset.modelHint = hasModels
         ? hasSecondary
           ? i18n.modelClickChoose
           : i18n.modelOnlyOne
-        : i18n.modelNoModels;
-      modelBtn.disabled = !item || !hasModels;
+        : choices.length
+          ? i18n.modelSelectHint
+          : i18n.modelNoModels;
+      modelBtn.disabled = !item || !choices.length;
       if (reasoningBtn) {
         const target = getChatReasoningTarget();
         updateReasoningEffortButton({
@@ -5208,7 +4968,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const rebuildModelMenu = () => {
     if (!item || !modelMenu) return;
     const { choices } = getModelChoices();
-    const { currentModel, currentProvider } = getSelectedModelInfo();
+    const { currentModel, currentProviderId } = getSelectedModelInfo();
 
     modelMenu.innerHTML = "";
     appendDropdownInstruction(
@@ -5247,8 +5007,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       const isSelected =
         entry.model.trim().toLowerCase() ===
           currentModel.trim().toLowerCase() &&
-        (entry.provider || "").toLowerCase() ===
-          (currentProvider || "").toLowerCase();
+        (entry.providerId || "") === currentProviderId;
       const optionClasses = isSelected
         ? "llm-response-menu-item llm-model-option llm-model-option-selected"
         : "llm-response-menu-item llm-model-option";
@@ -5277,7 +5036,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         }
         // Persist model name and provider ID so new conversations remember it
         persistModelName(entry.model);
-        persistModelProvider(entry.providerId || "");
+        selectedModelRouteCache.set(item.id, modelRouteStamp(entry));
+        persistModelProvider(entry.providerId || "", modelRouteStamp(entry));
         // Clear the persisted profile key so it doesn't shadow the in-session choice
         try {
           Zotero.Prefs.set(
@@ -5409,7 +5169,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const rebuildRetryModelMenu = () => {
     if (!item || !retryModelMenu) return;
     const { choices } = getModelChoices();
-    const { currentModel, currentProvider } = getSelectedModelInfo();
+    const { currentModel, currentProviderId } = getSelectedModelInfo();
     retryModelMenu.innerHTML = "";
 
     // Group by provider with headers
@@ -5430,8 +5190,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       const isSelected =
         entry.model.trim().toLowerCase() ===
           currentModel.trim().toLowerCase() &&
-        (entry.provider || "").toLowerCase() ===
-          (currentProvider || "").toLowerCase();
+        (entry.providerId || "") === currentProviderId;
       const optionClasses = isSelected
         ? "llm-response-menu-item llm-model-option llm-model-option-selected"
         : "llm-response-menu-item llm-model-option";
@@ -5458,7 +5217,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           selectedModelProviderCache.delete(item.id);
         }
         persistModelName(entry.model);
-        persistModelProvider(entry.providerId || "");
+        selectedModelRouteCache.set(item.id, modelRouteStamp(entry));
+        persistModelProvider(entry.providerId || "", modelRouteStamp(entry));
         try {
           Zotero.Prefs.set(
             `${addon.data.config.prefsPrefix}.lastUsedModelProfile`,
@@ -5471,6 +5231,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         updateModelButton();
         // Get resolved profile for the now-selected model
         const resolvedProfile = getSelectedProfileForItem(item.id);
+        if (resolvedProfile.unavailable) {
+          if (status) setStatus(status, i18n.chatReadinessSelectModel, "error");
+          return;
+        }
         await retryLatestAssistantResponse(
           body,
           item,
@@ -5505,7 +5269,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const composeDraft = bindComposeDraft({
     inputBox,
     getKey: () => conversationKey,
-    getItemId: () => item?.id,
+    getItemId: () => conversationKey ?? undefined,
     refreshAfterClear: () => {
       activeEditSession = null;
       closePaperPicker();
@@ -5514,6 +5278,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   });
   const { clearDraftInput, clearComposeState } = composeDraft;
   composeHook.save = composeDraft.scheduleComposeStateSave;
+  resetComposePreviewUI();
   inputBox.addEventListener("input", () => {
     if (inputBox.value.length === 0) refreshInputPlaceholder();
   });
@@ -5533,7 +5298,24 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   // syncModelFromPrefs → updateModelButton → applyResponsiveActionButtonsLayout
   // mutates DOM → changes flex layout → resizes .llm-messages → shifts scroll
   // position.  pointerenter is sufficient and fires before interaction.
-  const resizeLayoutCleanups: Array<() => void> = [composeDraft.dispose];
+  const detachHistoryChange = onConversationRemoved(
+    ({ conversationKey: key, kind }) => {
+      pendingMentions.delete(key);
+      if (kind !== "content") {
+        selectedModelCache.delete(key);
+        selectedModelProviderCache.delete(key);
+        selectedModelRouteCache.delete(key);
+      }
+      if (conversationKey !== key) return;
+      if (kind !== "content") deletedSelection = key;
+      renderMentionChips();
+      refreshChatPreservingScroll();
+    },
+  );
+  const resizeLayoutCleanups: Array<() => void> = [
+    composeDraft.dispose,
+    detachHistoryChange,
+  ];
   const layoutWin = body.ownerDocument?.defaultView || null;
 
   const onPointerEnterSyncModel = () => {
@@ -5706,9 +5488,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   };
 
   const { processIncomingFiles } = createFileIntakeController({
+    getComposeKey: () => conversationKey,
     body,
     getItem: () => item,
-    getHistoryGeneration: getComposeHistoryGeneration,
+    getHistoryGeneration: () => getComposeHistoryGeneration(conversationKey),
     getCurrentModel: () => getSelectedModelInfo().currentModel,
     isScreenshotUnsupportedModel,
     optimizeImageDataUrl,
@@ -5950,7 +5733,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
   const upsertPaperContext = (paper: PaperContextRef): boolean => {
     if (!item) return false;
     const selectedPapers = normalizePaperContextEntries(
-      selectedPaperContextCache.get(item.id) || [],
+      selectedPaperContextCache.get(composeKey()) || [],
     );
     const poolKey = conversationKey ?? getConversationKey(item);
     const pool = conversationContextPool.get(poolKey);
@@ -5989,8 +5772,8 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         year: metadata.year || paper.year,
       },
     ];
-    selectedPaperContextCache.set(item.id, nextPapers);
-    selectedPaperPreviewExpandedCache.set(item.id, false);
+    selectedPaperContextCache.set(composeKey(), nextPapers);
+    selectedPaperPreviewExpandedCache.set(composeKey(), false);
     updatePaperPreviewPreservingScroll();
     if (status) {
       setStatus(
@@ -6391,6 +6174,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
               null,
               20,
               item.id,
+              () => requestId !== paperPickerRequestSeq,
             )
           : [],
         searchExtras("chat"),
@@ -6492,15 +6276,33 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       fileDragDepth = 0;
       setInputDropActive(false);
       if (isZoteroItemDragEvent(dragEvent)) {
-        const generation = getComposeHistoryGeneration();
-        void resolveZoteroItemFiles(dragEvent).then((files) => {
-          if (generation !== getComposeHistoryGeneration()) return;
-          const fallbackFiles = dragEvent.dataTransfer?.files
-            ? Array.from(dragEvent.dataTransfer.files)
-            : [];
-          const incomingFiles = files.length ? files : fallbackFiles;
-          if (incomingFiles.length) void processIncomingFiles(incomingFiles);
-        });
+        const generation = getComposeHistoryGeneration(conversationKey);
+        let skipped = 0;
+        const targetKey = item ? getConversationKey(item) : null;
+        void resolveZoteroItemFiles(dragEvent, (n) => (skipped = n)).then(
+          (files) => {
+            if (
+              generation !== getComposeHistoryGeneration(conversationKey) ||
+              !item ||
+              getConversationKey(item) !== targetKey
+            )
+              return;
+            if (skipped) {
+              if (status)
+                setStatus(
+                  status,
+                  getPanelI18n().uploadSkippedLargeFiles(skipped),
+                  "warning",
+                );
+              if (!files.length) return;
+            }
+            const fallbackFiles = dragEvent.dataTransfer?.files
+              ? Array.from(dragEvent.dataTransfer.files)
+              : [];
+            const incomingFiles = files.length ? files : fallbackFiles;
+            if (incomingFiles.length) void processIncomingFiles(incomingFiles);
+          },
+        );
       } else {
         const files = dragEvent.dataTransfer?.files
           ? Array.from(dragEvent.dataTransfer.files)
@@ -6596,6 +6398,21 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       renderMentionChips();
     },
     getSelectedTextContextEntries,
+    ensureHistory: async (current, key) => {
+      if (deletedSelection === key) {
+        if (status)
+          setStatus(
+            status,
+            "Conversation deleted. Choose a new chat. / 此会话已删除，请选择新会话。",
+            "warning",
+          );
+        return false;
+      }
+      await ensureConversationLoaded(current, key);
+      if (loadedConversationKeys.has(key)) return true;
+      refreshChat(body, current);
+      return false;
+    },
     getSelectedPaperContexts: (itemId) =>
       normalizePaperContextEntries(selectedPaperContextCache.get(itemId) || []),
     getSelectedFiles: (itemId) => selectedFileAttachmentCache.get(itemId) || [],
@@ -6638,6 +6455,10 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     onSendAccepted: (hasPinnedContext) => {
       clearDraftInput();
       if (!hasPinnedContext) clearComposeState();
+      else {
+        composeDraft.scheduleComposeStateSave();
+        composeDraft.flush();
+      }
       refreshInputPlaceholder();
     },
     editStaleStatusText: EDIT_STALE_STATUS_TEXT,
@@ -6749,108 +6570,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
     inputBox.addEventListener(eventName, shieldInputEventFromZoteroShortcuts);
   }
 
-  if (
-    panelDoc &&
-    !(panelDoc as unknown as { __llmFontScaleShortcut?: boolean })
-      .__llmFontScaleShortcut
-  ) {
-    // The library panel and every reader-tab panel live in this one
-    // document, so resolve the panel from the event instead of taking the
-    // first #llm-main.
-    const isEventWithinActivePanel = (event: Event) => {
-      const closestPanel = (node: unknown) =>
-        ((node as Element | null)?.closest?.(
-          "#llm-main",
-        ) as HTMLElement | null) || null;
-      return closestPanel(event.target) || closestPanel(panelDoc.activeElement);
-    };
-
-    const applyDelta = (
-      event: Event,
-      delta: number | null,
-      reset: boolean = false,
-    ) => {
-      if (!reset && delta === null) return;
-      const panel = isEventWithinActivePanel(event);
-      if (!panel) return;
-      setPanelFontScalePercent(
-        reset
-          ? FONT_SCALE_DEFAULT_PERCENT
-          : clampNumber(
-              panelFontScalePercent + (delta || 0),
-              FONT_SCALE_MIN_PERCENT,
-              FONT_SCALE_MAX_PERCENT,
-            ),
-      );
-      event.preventDefault();
-      event.stopPropagation();
-      // The scale is one shared setting: keep every open panel in step.
-      for (const node of Array.from(panelDoc.querySelectorAll("#llm-main"))) {
-        applyPanelFontScale(node as HTMLElement);
-      }
-    };
-
-    panelDoc.addEventListener(
-      "keydown",
-      (e: Event) => {
-        const ke = e as KeyboardEvent;
-        if (!(ke.metaKey || ke.ctrlKey) || ke.altKey) return;
-
-        if (
-          ke.key === "+" ||
-          ke.key === "=" ||
-          ke.code === "Equal" ||
-          ke.code === "NumpadAdd"
-        ) {
-          applyDelta(ke, FONT_SCALE_STEP_PERCENT);
-        } else if (
-          ke.key === "-" ||
-          ke.key === "_" ||
-          ke.code === "Minus" ||
-          ke.code === "NumpadSubtract"
-        ) {
-          applyDelta(ke, -FONT_SCALE_STEP_PERCENT);
-        } else if (
-          ke.key === "0" ||
-          ke.code === "Digit0" ||
-          ke.code === "Numpad0"
-        ) {
-          applyDelta(ke, null, true);
-        }
-      },
-      true,
-    );
-
-    // Some platforms route Cmd/Ctrl +/- through zoom commands instead of keydown.
-    panelDoc.addEventListener(
-      "command",
-      (e: Event) => {
-        const target = e.target as Element | null;
-        const commandId = target?.id || "";
-        if (
-          commandId === "cmd_fullZoomEnlarge" ||
-          commandId === "cmd_textZoomEnlarge"
-        ) {
-          applyDelta(e, FONT_SCALE_STEP_PERCENT);
-        } else if (
-          commandId === "cmd_fullZoomReduce" ||
-          commandId === "cmd_textZoomReduce"
-        ) {
-          applyDelta(e, -FONT_SCALE_STEP_PERCENT);
-        } else if (
-          commandId === "cmd_fullZoomReset" ||
-          commandId === "cmd_textZoomReset"
-        ) {
-          applyDelta(e, null, true);
-        }
-      },
-      true,
-    );
-
-    (
-      panelDoc as unknown as { __llmFontScaleShortcut?: boolean }
-    ).__llmFontScaleShortcut = true;
-  }
+  if (panelDoc) installPanelFontShortcuts(panelDoc);
 
   if (selectTextBtn) {
     let pendingSelectedText = "";
@@ -6972,7 +6692,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         !!mainWindow.document.documentElement,
       );
 
-      const currentImages = selectedImageCache.get(item.id) || [];
+      const currentImages = selectedImageCache.get(composeKey()) || [];
       if (currentImages.length >= MAX_SELECTED_IMAGES) {
         if (status) {
           setStatus(
@@ -6986,35 +6706,43 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       }
       if (status) setStatus(status, getPanelI18n().selectRegion, "sending");
 
-      const generation = getComposeHistoryGeneration();
+      const captureKey = conversationKey;
+      const generation = getComposeHistoryGeneration(conversationKey);
       try {
         ztoolkit.log("Screenshot: Starting capture selection...");
         const dataUrl = await captureScreenshotSelection(mainWindow);
-        if (generation !== getComposeHistoryGeneration()) return;
+        if (
+          captureKey !== conversationKey ||
+          generation !== getComposeHistoryGeneration(conversationKey)
+        )
+          return;
         ztoolkit.log(
           "Screenshot: Capture returned:",
           dataUrl ? "image data" : "null",
         );
         if (dataUrl) {
           const optimized = await optimizeImageDataUrl(mainWindow, dataUrl);
-          if (generation !== getComposeHistoryGeneration()) return;
-          const existingImages = selectedImageCache.get(item.id) || [];
+          if (
+            captureKey !== conversationKey ||
+            generation !== getComposeHistoryGeneration(conversationKey)
+          )
+            return;
+          const existingImages = selectedImageCache.get(composeKey()) || [];
           const nextImages = [...existingImages, optimized].slice(
             0,
             MAX_SELECTED_IMAGES,
           );
-          selectedImageCache.set(item.id, nextImages);
-          const expandedBeforeCapture = selectedImagePreviewExpandedCache.get(
-            item.id,
-          );
+          selectedImageCache.set(composeKey(), nextImages);
+          const expandedBeforeCapture =
+            selectedImagePreviewExpandedCache.get(composeKey());
           selectedImagePreviewExpandedCache.set(
-            item.id,
+            composeKey(),
             typeof expandedBeforeCapture === "boolean"
               ? expandedBeforeCapture
               : false,
           );
           selectedImagePreviewActiveIndexCache.set(
-            item.id,
+            composeKey(),
             nextImages.length - 1,
           );
           updateImagePreviewPreservingScroll();
@@ -7172,7 +6900,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       closeRetryModelMenu();
       return;
     }
-    retryMenuAnchor = anchor;
     positionFloatingMenu(body, retryModelMenu, anchor);
     setFloatingMenuOpen(retryModelMenu, RETRY_MODEL_MENU_OPEN_CLASS, true);
   };
@@ -7420,9 +7147,13 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           setStatus(status, getPanelI18n().emptyPromptStatus, "error");
         return;
       }
+      const resolvedProfile = getSelectedProfileForItem(item!.id);
+      if (resolvedProfile.unavailable) {
+        if (status) setStatus(status, i18n.chatReadinessSelectModel, "error");
+        return;
+      }
       editSubmitting = true;
       sendEdit.disabled = true;
-      const resolvedProfile = getSelectedProfileForItem(item!.id);
       void editUserMessageAndRetry(
         body,
         item!,
@@ -7766,7 +7497,6 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
             RETRY_MODEL_MENU_OPEN_CLASS,
             false,
           );
-          retryMenuAnchor = null;
         }
       }
       if (me.button === 0) {
@@ -7842,19 +7572,20 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      const selectedImages = selectedImageCache.get(item.id) || [];
+      const selectedImages = selectedImageCache.get(composeKey()) || [];
       if (!selectedImages.length) return;
-      const expanded = selectedImagePreviewExpandedCache.get(item.id) === true;
+      const expanded =
+        selectedImagePreviewExpandedCache.get(composeKey()) === true;
       const nextExpanded = !expanded;
-      selectedImagePreviewExpandedCache.set(item.id, nextExpanded);
+      selectedImagePreviewExpandedCache.set(composeKey(), nextExpanded);
       if (nextExpanded) {
-        selectedImagePreviewActiveIndexCache.set(item.id, 0);
+        selectedImagePreviewActiveIndexCache.set(composeKey(), 0);
         const textContextKey = getTextContextConversationKey();
         if (textContextKey) {
           setSelectedTextExpandedIndex(textContextKey, null);
         }
-        selectedPaperPreviewExpandedCache.set(item.id, false);
-        selectedFilePreviewExpandedCache.set(item.id, false);
+        selectedPaperPreviewExpandedCache.set(composeKey(), false);
+        selectedFilePreviewExpandedCache.set(composeKey(), false);
         fileCategoryExpandedCache.get(item.id)?.clear();
       }
       updatePaperPreviewPreservingScroll();
@@ -7869,7 +7600,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      clearSelectedImageState(item.id);
+      clearSelectedImageState(composeKey());
       updateImagePreviewPreservingScroll();
       if (status) setStatus(status, getPanelI18n().figuresCleared, "ready");
     });
@@ -7880,18 +7611,19 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      const selectedFiles = selectedFileAttachmentCache.get(item.id) || [];
+      const selectedFiles = selectedFileAttachmentCache.get(composeKey()) || [];
       if (!selectedFiles.length) return;
-      const expanded = selectedFilePreviewExpandedCache.get(item.id) === true;
+      const expanded =
+        selectedFilePreviewExpandedCache.get(composeKey()) === true;
       const nextExpanded = !expanded;
-      selectedFilePreviewExpandedCache.set(item.id, nextExpanded);
+      selectedFilePreviewExpandedCache.set(composeKey(), nextExpanded);
       if (nextExpanded) {
         const textContextKey = getTextContextConversationKey();
         if (textContextKey) {
           setSelectedTextExpandedIndex(textContextKey, null);
         }
-        selectedImagePreviewExpandedCache.set(item.id, false);
-        selectedPaperPreviewExpandedCache.set(item.id, false);
+        selectedImagePreviewExpandedCache.set(composeKey(), false);
+        selectedPaperPreviewExpandedCache.set(composeKey(), false);
       }
       updatePaperPreview();
       updateSelectedTextPreview();
@@ -7905,7 +7637,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       e.preventDefault();
       e.stopPropagation();
       if (!item) return;
-      const selectedFiles = selectedFileAttachmentCache.get(item.id) || [];
+      const selectedFiles = selectedFileAttachmentCache.get(composeKey()) || [];
       for (const entry of selectedFiles) {
         if (!entry?.storedPath) continue;
         if (entry.contentHash || isManagedBlobPath(entry.storedPath)) continue;
@@ -7913,7 +7645,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           ztoolkit.log("LLM: Failed to remove cleared attachment file", err);
         });
       }
-      clearSelectedFileState(item.id);
+      clearSelectedFileState(composeKey());
       updateFilePreview();
       scheduleAttachmentGc();
       if (status) setStatus(status, getPanelI18n().filesCleared, "ready");
@@ -7943,7 +7675,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
           const dismissKey = `${autoRef.itemId}:${autoRef.contextItemId}`;
           dismissedAutoLoadPaperCache.set(item.id, dismissKey);
         }
-        clearSelectedPaperState(item.id);
+        clearSelectedPaperState(composeKey());
         updatePaperPreview();
         if (status)
           setStatus(status, getPanelI18n().paperContextDismissed, "ready");
@@ -7990,7 +7722,7 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       }
 
       const selectedPapers = normalizePaperContextEntries(
-        selectedPaperContextCache.get(item.id) || [],
+        selectedPaperContextCache.get(composeKey()) || [],
       );
       if (
         !Number.isFinite(index) ||
@@ -8007,9 +7739,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       }
       const nextPapers = selectedPapers.filter((_, i) => i !== index);
       if (nextPapers.length) {
-        selectedPaperContextCache.set(item.id, nextPapers);
+        selectedPaperContextCache.set(composeKey(), nextPapers);
       } else {
-        clearSelectedPaperState(item.id);
+        clearSelectedPaperState(composeKey());
       }
       updatePaperPreview();
       if (status) {
@@ -8091,9 +7823,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         const nextExpanded = !summaryBox.classList.contains("expanded");
         setSelectedTextGroupExpanded(textContextKey, nextExpanded);
         if (nextExpanded) {
-          selectedImagePreviewExpandedCache.set(item.id, false);
-          selectedPaperPreviewExpandedCache.set(item.id, false);
-          selectedFilePreviewExpandedCache.set(item.id, false);
+          selectedImagePreviewExpandedCache.set(composeKey(), false);
+          selectedPaperPreviewExpandedCache.set(composeKey(), false);
+          selectedFilePreviewExpandedCache.set(composeKey(), false);
           fileCategoryExpandedCache.get(item.id)?.clear();
         }
         updatePaperPreviewPreservingScroll();
@@ -8126,9 +7858,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       const nextExpandedIndex = expandedIndex === index ? null : index;
       setSelectedTextExpandedIndex(textContextKey, nextExpandedIndex);
       if (nextExpandedIndex !== null) {
-        selectedImagePreviewExpandedCache.set(item.id, false);
-        selectedPaperPreviewExpandedCache.set(item.id, false);
-        selectedFilePreviewExpandedCache.set(item.id, false);
+        selectedImagePreviewExpandedCache.set(composeKey(), false);
+        selectedPaperPreviewExpandedCache.set(composeKey(), false);
+        selectedFilePreviewExpandedCache.set(composeKey(), false);
         fileCategoryExpandedCache.get(item.id)?.clear();
       }
       updatePaperPreviewPreservingScroll();
@@ -8184,9 +7916,11 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         getSelectedTextContexts(textContextKey).length,
       ) >= 0;
     const figurePinned =
-      selectedImagePreviewExpandedCache.get(item.id) === true;
-    const paperPinned = selectedPaperPreviewExpandedCache.get(item.id) === true;
-    const filePinned = selectedFilePreviewExpandedCache.get(item.id) === true;
+      selectedImagePreviewExpandedCache.get(composeKey()) === true;
+    const paperPinned =
+      selectedPaperPreviewExpandedCache.get(composeKey()) === true;
+    const filePinned =
+      selectedFilePreviewExpandedCache.get(composeKey()) === true;
     const textGroupPinned = isSelectedTextGroupExpanded(textContextKey);
     if (
       !textPinned &&
@@ -8198,9 +7932,9 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       return;
 
     setSelectedTextExpandedIndex(textContextKey, null);
-    selectedImagePreviewExpandedCache.set(item.id, false);
-    selectedPaperPreviewExpandedCache.set(item.id, false);
-    selectedFilePreviewExpandedCache.set(item.id, false);
+    selectedImagePreviewExpandedCache.set(composeKey(), false);
+    selectedPaperPreviewExpandedCache.set(composeKey(), false);
+    selectedFilePreviewExpandedCache.set(composeKey(), false);
     fileCategoryExpandedCache.get(item.id)?.clear();
     updatePaperPreviewPreservingScroll();
     updateFilePreviewPreservingScroll();
@@ -8251,42 +7985,27 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
       closeExportMenu();
       closePromptMenu();
       closeHistoryMenu();
-      activeEditSession = null;
-      if (!item) return;
-      if (isPanelGenerating(body)) cancelPanelRequest(body);
+      if (!item || clearBtn.disabled) return;
+      if (isPanelGenerating(body)) {
+        if (status) setStatus(status, i18n.waitForCurrentResponse, "warning");
+        return;
+      }
       const conversationToClear = getConversationKey(item);
-      const currentItemId = item.id;
       const libraryID = getCurrentLibraryID();
-      clearTransientComposeStateForItem(currentItemId, conversationToClear);
-      resetComposePreviewUI();
+      const removeGlobal = isGlobalMode() && libraryID > 0;
+      clearBtn.disabled = true;
       void (async () => {
-        chatHistory.delete(conversationToClear);
-        loadedConversationKeys.add(conversationToClear);
         try {
-          await clearStoredConversation(conversationToClear);
+          if (removeGlobal) await deleteGlobalConversation(conversationToClear);
+          else await clearStoredConversation(conversationToClear);
         } catch (err) {
-          ztoolkit.log("LLM: Failed to clear persisted chat history", err);
+          reportDeleteError(err);
+          return;
         }
-        try {
-          await clearOwnerAttachmentRefs("conversation", conversationToClear);
-        } catch (err) {
-          ztoolkit.log(
-            "LLM: Failed to clear conversation attachment refs",
-            err,
-          );
-        }
-        try {
-          await removeConversationAttachmentFiles(conversationToClear);
-        } catch (err) {
-          ztoolkit.log("LLM: Failed to clear chat attachment files", err);
-        }
-
-        if (isGlobalMode() && libraryID > 0) {
-          try {
-            await deleteGlobalConversation(conversationToClear);
-          } catch (err) {
-            ztoolkit.log("LLM: Failed to delete global conversation row", err);
-          }
+        await removeLegacyFiles(conversationToClear);
+        scheduleAttachmentGc();
+        if (conversationToClear !== conversationKey) return;
+        if (removeGlobal) {
           let nextConversationKey = 0;
           try {
             const nextConversations = await listGlobalConversations(
@@ -8332,7 +8051,13 @@ export function setupHandlers(body: Element, initialItem?: Zotero.Item | null) {
         }
         scheduleAttachmentGc();
         if (status) setStatus(status, getPanelI18n().cleared, "ready");
-      })();
+      })()
+        .catch((err) => {
+          if (status) setStatus(status, String(err), "error");
+        })
+        .finally(() => {
+          clearBtn.disabled = false;
+        });
     });
   }
 

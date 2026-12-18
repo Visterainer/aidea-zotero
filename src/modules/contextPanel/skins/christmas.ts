@@ -1,3 +1,4 @@
+import { positionParticleCanvas, resizeParticleCanvas } from "./particleCanvas";
 import type { PanelSkin } from "./registry";
 import { createElement } from "../../../utils/domHelpers";
 import { mountChristmasProgress } from "./christmasProgress";
@@ -48,6 +49,7 @@ function mountChristmas(root: HTMLElement, signal: AbortSignal) {
 
   // The tabs share the same particles. Only the visible area changes.
   const canvas = createElement(doc, "canvas", "aidea-snow");
+  positionParticleCanvas(canvas);
   canvas.setAttribute("aria-hidden", "true");
   root.append(canvas);
   signal.addEventListener("abort", () => canvas.remove(), { once: true });
@@ -121,16 +123,9 @@ function mountChristmas(root: HTMLElement, signal: AbortSignal) {
     }
   };
   const resize = new win.ResizeObserver(() => {
-    const scale = Math.min(win.devicePixelRatio || 1, 2);
     width = root.clientWidth;
     height = root.clientHeight;
-    const pixelWidth = Math.round(width * scale);
-    const pixelHeight = Math.round(height * scale);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-    ctx?.setTransform(scale, 0, 0, scale, 0, 0);
+    resizeParticleCanvas(canvas, ctx, width, height, win.devicePixelRatio);
     if (width && height) {
       const count = Math.min(320, Math.ceil((width * height) / 1500));
       while (flakes.length < count) flakes.push(newFlake(true));

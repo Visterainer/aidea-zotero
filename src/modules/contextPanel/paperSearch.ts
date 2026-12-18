@@ -80,8 +80,10 @@ function buildSearchText(values: unknown[]): string {
     .join(" ");
 }
 
-function buildCompactSearchText(values: unknown[]): string {
-  return normalizeSearchCompact(buildSearchText(values));
+type SearchText = { text: string; compact: string };
+function indexText(fields: unknown[]): SearchText {
+  const text = buildSearchText(fields);
+  return { text, compact: text.replace(/\s+/g, "") };
 }
 
 /** Split search query into tokens; handles CJK/Kana/Hangul by splitting chars. */
@@ -133,7 +135,7 @@ function getReaderChildAttachments(item: Zotero.Item): Zotero.Item[] {
   const attachments = item.getAttachments();
   for (const attachmentId of attachments) {
     const attachment = getZoteroItem(attachmentId);
-    if (attachment && isReaderAttachment(attachment)) {
+    if (attachment && !attachment.deleted && isReaderAttachment(attachment)) {
       out.push(attachment);
     }
   }
@@ -237,16 +239,13 @@ function scoreSearchFields(params: {
   normalizedQuery: string;
   compactQuery: string;
   queryTokens: string[];
-  fields: unknown[];
+  fields: SearchText;
   exactPrefixScore: number;
   containsScore: number;
   tokenScore: number;
 }): number {
-  const searchText = buildSearchText(params.fields);
+  const { text: searchText, compact: compactSearchText } = params.fields;
   if (!searchText) return 0;
-  const compactSearchText = params.compactQuery
-    ? normalizeSearchCompact(searchText)
-    : "";
   let score = 0;
   if (searchText.startsWith(params.normalizedQuery)) {
     score += params.exactPrefixScore;
@@ -282,17 +281,34 @@ function prepareSearchQuery(query: string): PreparedSearchQuery {
   };
 }
 
+type PaperIndexRow = {
+  candidate: PaperSearchGroupCandidate;
+  citationKey: string;
+  year: string;
+  fields: SearchText;
+  titles: SearchText[];
+};
+function indexGroup(candidate: PaperSearchGroupCandidate): PaperIndexRow {
+  return {
+    candidate,
+    citationKey: normalizeSearchToken(candidate.citationKey || ""),
+    year: normalizeSearchToken(candidate.year || ""),
+    fields: indexText([
+      candidate.title,
+      candidate.firstCreator,
+      candidate.year,
+    ]),
+    titles: candidate.attachments.map((a) => indexText([a.title])),
+  };
+}
+
 function scorePaperMetadata(
-  candidate: Pick<
-    PaperContextRef,
-    "citationKey" | "title" | "firstCreator" | "year"
-  >,
+  candidate: PaperIndexRow,
   prepared: PreparedSearchQuery,
 ): number {
   const { normalizedQuery, compactQuery, queryTokens } = prepared;
   if (!normalizedQuery) return 0;
-  const citationKey = normalizeSearchToken(candidate.citationKey || "");
-  const year = normalizeSearchToken(candidate.year || "");
+  const { citationKey, year } = candidate;
 
   let score = 0;
   if (citationKey && citationKey.startsWith(normalizedQuery)) {
@@ -304,7 +320,7 @@ function scorePaperMetadata(
     normalizedQuery,
     compactQuery,
     queryTokens,
-    fields: [candidate.title, candidate.firstCreator, candidate.year],
+    fields: candidate.fields,
     exactPrefixScore: 780,
     containsScore: 700,
     tokenScore: 80,
@@ -317,7 +333,7 @@ function scorePaperMetadata(
 }
 
 function scoreAttachmentTitle(
-  title: string,
+  title: SearchText,
   prepared: PreparedSearchQuery,
 ): number {
   const { normalizedQuery, compactQuery, queryTokens } = prepared;
@@ -326,35 +342,111 @@ function scoreAttachmentTitle(
     normalizedQuery,
     compactQuery,
     queryTokens,
-    fields: [title],
+    fields: title,
     exactPrefixScore: 640,
     containsScore: 560,
     tokenScore: 60,
   });
 }
 
-function updateCandidateScore(
-  candidate: PaperSearchGroupCandidate,
-  prepared: PreparedSearchQuery,
-): void {
-  const paperScore = prepared.normalizedQuery
-    ? scorePaperMetadata(candidate, prepared)
-    : 0;
-  for (const attachment of candidate.attachments) {
-    attachment.score = prepared.normalizedQuery
-      ? scoreAttachmentTitle(attachment.title, prepared)
-      : 0;
+type LibraryIndex = {
+  items: typeof Zotero.Items;
+  pending: Promise<PaperIndexRow[]>;
+  expires: number;
+};
+const libraryIndexes = new Map<number, LibraryIndex>();
+let observerID: string | null = null;
+export function invalidatePaperSearch(): void {
+  libraryIndexes.clear();
+}
+
+export function registerPaperSearchObserver(): void {
+  if (observerID !== null) return;
+  try {
+    observerID = Zotero.Notifier.registerObserver(
+      {
+        notify(event) {
+          if (
+            [
+              "add",
+              "delete",
+              "modify",
+              "trash",
+              "refresh",
+              "remove",
+              "restore",
+            ].includes(event)
+          )
+            invalidatePaperSearch();
+        },
+      },
+      ["item"],
+      "aidea-paper-index",
+    );
+  } catch {
+    // Hosts without a notifier use a short-lived index.
   }
-  const bestAttachmentScore = candidate.attachments.reduce(
-    (maxScore, attachment) => Math.max(maxScore, attachment.score),
-    0,
-  );
-  candidate.score = Math.max(paperScore, bestAttachmentScore);
-  candidate.attachments.sort((a, b) => {
-    const scoreDelta = b.score - a.score;
-    if (scoreDelta !== 0) return scoreDelta;
-    return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
-  });
+}
+
+export function shutdownPaperSearch(): void {
+  invalidatePaperSearch();
+  if (observerID !== null) {
+    try {
+      Zotero.Notifier.unregisterObserver(observerID);
+    } catch {
+      /* closing host */
+    }
+    observerID = null;
+  }
+}
+
+// Keep immutable normalized fields only. Reuse one in-flight build across rapid
+// keystrokes. A notifier can invalidate even while getAll is pending.
+async function buildIndex(
+  libraryID: number,
+  entry: LibraryIndex,
+): Promise<PaperIndexRow[]> {
+  const items = await entry.items.getAll(libraryID, true, false, false);
+  const rows: PaperIndexRow[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (i && i % 350 === 0)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (libraryIndexes.get(libraryID) !== entry) return [];
+    const item = items[i];
+    if (!item || item.deleted) continue;
+    const group = isReaderAttachment(item)
+      ? item.parentID
+        ? null
+        : buildStandaloneAttachmentCandidate(item)
+      : item.isRegularItem?.()
+        ? buildGroupCandidate(item, getReaderChildAttachments(item))
+        : null;
+    if (group) rows.push(indexGroup(group));
+  }
+  entry.expires = Date.now() + (observerID === null ? 15_000 : 300_000);
+  return rows;
+}
+
+function getLibraryIndex(libraryID: number): LibraryIndex {
+  let entry = libraryIndexes.get(libraryID);
+  libraryIndexes.delete(libraryID);
+  if (!entry || entry.expires <= Date.now() || entry.items !== Zotero.Items) {
+    const fresh: LibraryIndex = {
+      items: Zotero.Items,
+      expires: Infinity,
+      pending: Promise.resolve([]),
+    };
+    fresh.pending = buildIndex(libraryID, fresh).catch((err) => {
+      if (libraryIndexes.get(libraryID) === fresh)
+        libraryIndexes.delete(libraryID);
+      throw err;
+    });
+    entry = fresh;
+  }
+  libraryIndexes.set(libraryID, entry);
+  if (libraryIndexes.size > 2)
+    libraryIndexes.delete(libraryIndexes.keys().next().value!);
+  return entry;
 }
 
 export async function searchPaperCandidates(
@@ -363,14 +455,19 @@ export async function searchPaperCandidates(
   excludeContextItemId?: number | null,
   limit = 20,
   preferredAttachmentId?: number,
+  cancelled?: () => boolean,
 ): Promise<PaperSearchGroupCandidate[]> {
   if (!Number.isFinite(libraryID) || libraryID <= 0) return [];
   const normalizedLimit = Number.isFinite(limit)
     ? Math.max(1, Math.floor(limit))
     : 20;
-  let items: Zotero.Item[];
+  if (cancelled?.()) return [];
+  let rows: PaperIndexRow[];
+  let index: LibraryIndex;
   try {
-    items = await Zotero.Items.getAll(libraryID, true, false, false);
+    index = getLibraryIndex(libraryID);
+    rows = await index.pending;
+    if (cancelled?.() || index !== libraryIndexes.get(libraryID)) return [];
   } catch (err) {
     ztoolkit.log("LLM: Failed to load library items for paper search", err);
     return [];
@@ -385,32 +482,10 @@ export async function searchPaperCandidates(
   const normalizedQuery = preparedQuery.normalizedQuery;
   const candidates: PaperSearchGroupCandidate[] = [];
 
-  for (const item of items) {
-    if (isReaderAttachment(item)) {
-      if (item.parentID || (excludeId && item.id === excludeId)) {
-        continue;
-      }
-      const standalone = buildStandaloneAttachmentCandidate(item);
-      if (!standalone) continue;
-      updateCandidateScore(standalone, preparedQuery);
-      if (normalizedQuery && standalone.score <= 0) continue;
-      candidates.push(standalone);
-      continue;
-    }
-
-    if (!item?.isRegularItem?.()) continue;
-    const contextAttachments = getReaderChildAttachments(item).filter(
-      (attachment) => !excludeId || attachment.id !== excludeId,
-    );
-    if (!contextAttachments.length) continue;
-    const candidate = buildGroupCandidate(item, contextAttachments);
-    if (!candidate) continue;
-    updateCandidateScore(candidate, preparedQuery);
-    if (normalizedQuery && candidate.score <= 0) continue;
-    candidates.push(candidate);
-  }
-
-  candidates.sort((a, b) => {
+  const compare = (
+    a: PaperSearchGroupCandidate,
+    b: PaperSearchGroupCandidate,
+  ) => {
     if (!normalizedQuery && preferredAttachmentId) {
       const preferred = (group: PaperSearchGroupCandidate) =>
         Number(
@@ -424,8 +499,53 @@ export async function searchPaperCandidates(
     const scoreDelta = b.score - a.score;
     if (scoreDelta !== 0) return scoreDelta;
     return b.modifiedAt - a.modifiedAt;
-  });
-  return candidates.slice(0, normalizedLimit);
+  };
+  for (let i = 0; i < rows.length; i++) {
+    if (i && i % 1500 === 0)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (cancelled?.() || libraryIndexes.get(libraryID) !== index) return [];
+    const row = rows[i];
+    const group = row.candidate;
+    let score = scorePaperMetadata(row, preparedQuery);
+    let eligible = 0;
+    for (let j = 0; j < group.attachments.length; j++) {
+      if (group.attachments[j].contextItemId === excludeId) continue;
+      eligible++;
+      score = Math.max(
+        score,
+        scoreAttachmentTitle(row.titles[j], preparedQuery),
+      );
+    }
+    if (!eligible || (normalizedQuery && score <= 0)) continue;
+    // Maintain a stable, bounded top-k. Do not allocate or sort attachment
+    // arrays for rows which cannot displace an existing result.
+    const candidate = { ...group, score };
+    if (
+      candidates.length >= normalizedLimit &&
+      compare(candidate, candidates[candidates.length - 1]) >= 0
+    )
+      continue;
+    candidate.attachments = group.attachments.flatMap((a, j) =>
+      a.contextItemId === excludeId
+        ? []
+        : [{ ...a, score: scoreAttachmentTitle(row.titles[j], preparedQuery) }],
+    );
+    candidate.attachments.sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+    );
+    let left = 0,
+      right = candidates.length;
+    while (left < right) {
+      const mid = (left + right) >>> 1;
+      if (compare(candidate, candidates[mid]) < 0) right = mid;
+      else left = mid + 1;
+    }
+    candidates.splice(left, 0, candidate);
+    if (candidates.length > normalizedLimit) candidates.pop();
+  }
+  return candidates;
 }
 
 export const __paperSearchTest = {

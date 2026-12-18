@@ -1,3 +1,8 @@
+import {
+  getSelectionDocumentTarget,
+  allowSelectionDocumentContext,
+} from "./contextPanel/selectionTranslate";
+import { modelRouteStamp } from "./contextPanel/modelChoices";
 import { panelSkins } from "./contextPanel/skins/registry";
 import { createModelBudgetSettings } from "./contextPanel/modelBudgetSettings";
 import { getPanelDisposeSignal } from "./contextPanel/heightSync";
@@ -110,6 +115,7 @@ import {
 import {
   getModelChoices,
   pickBestDefaultModel,
+  boundChoice,
 } from "./contextPanel/setupHandlers/controllers/modelSelectionController";
 
 type PrefKey =
@@ -165,6 +171,8 @@ type PrefKey =
   | "font.chatImageScale"
   | "selectionTranslate.model"
   | "selectionTranslate.provider"
+  | "selectionTranslate.documentRoute"
+  | "selectionTranslate.routeStamp"
   | "selectionTranslate.reasoningEffort"
   | "selectionTranslate.sourceLang"
   | "selectionTranslate.targetLang"
@@ -177,6 +185,7 @@ type PrefKey =
   | "translate.scrollTop"
   | "authorProfiles.model"
   | "authorProfiles.provider"
+  | "authorProfiles.routeStamp"
   | "authorProfiles.language"
   | "uiLanguage";
 
@@ -5223,6 +5232,10 @@ export async function bootstrapSettingTab(
     refreshAllBtn.textContent = L.refreshAllModels;
     restoreDefaultsBtn.textContent = L.restoreDefaults;
     clearAllHistoryBtn.textContent = L.clearAllHistory;
+    if (root.querySelector(".llm-set-memory-rows")) {
+      localizeMemory();
+      memoryRows.replaceChildren();
+    }
     accountsTitle.textContent = L.accounts;
     modelsTitle.textContent = L.models;
 
@@ -5369,7 +5382,7 @@ export async function bootstrapSettingTab(
       `#${config.addonRef}-selection-translate-cold-start-hint`,
     );
     if (stColdStartHint) {
-      stColdStartHint.textContent = L.selectionTranslateColdStartHint;
+      syncDocumentConsent();
     }
     const stClear = root.querySelector(
       `#${config.addonRef}-selection-translate-clear-cache`,
@@ -5616,9 +5629,11 @@ export async function bootstrapSettingTab(
     });
   };
 
+  let syncDocumentConsent: () => void = () => {};
   const renderSelectionTranslateModelOptions = () => {
     if (!selectionTranslateModelDropdown) return;
     const dropdown = selectionTranslateModelDropdown;
+    syncDocumentConsent();
     const menu = dropdown.querySelector(
       ".llm-tr-dropdown-menu",
     ) as HTMLDivElement | null;
@@ -5635,30 +5650,14 @@ export async function bootstrapSettingTab(
 
     const savedModel = getPref("selectionTranslate.model");
     const savedProvider = getPref("selectionTranslate.provider");
-    const previousModel = dropdown.dataset.value || savedModel;
-    const previousProvider = dropdown.dataset.providerId || savedProvider;
-    let selectedChoice =
-      (previousModel
-        ? choices.find(
-            (choice) =>
-              choice.model === previousModel &&
-              (choice.providerId || "") === previousProvider,
-          ) || choices.find((choice) => choice.model === previousModel)
-        : undefined) ||
-      (savedModel
-        ? choices.find(
-            (choice) =>
-              choice.model === savedModel &&
-              (choice.providerId || "") === savedProvider,
-          ) || choices.find((choice) => choice.model === savedModel)
-        : undefined) ||
-      undefined;
-    if (!selectedChoice) {
-      const bestModel = pickBestDefaultModel(choices);
-      selectedChoice =
-        choices.find((choice) => choice.model === bestModel) || choices[0];
-    }
-
+    const selectedChoice = savedModel
+      ? boundChoice(
+          choices,
+          savedModel,
+          savedProvider,
+          getPref("selectionTranslate.routeStamp"),
+        )
+      : choices.find((c) => c.model === pickBestDefaultModel(choices));
     const selectChoice = (
       model: string,
       providerId: string,
@@ -5679,6 +5678,11 @@ export async function bootstrapSettingTab(
       if (persist) {
         setPref("selectionTranslate.model", model);
         setPref("selectionTranslate.provider", providerId);
+        setPref(
+          "selectionTranslate.routeStamp",
+          modelRouteStamp(boundChoice(choices, model, providerId)),
+        );
+        syncDocumentConsent();
       }
       renderSelectionTranslateReasoningOptions(model, providerId);
     };
@@ -5717,6 +5721,11 @@ export async function bootstrapSettingTab(
         selectedChoice.providerId || "",
         false,
       );
+    } else {
+      dropdown.dataset.value = "";
+      dropdown.dataset.providerId = "";
+      setDropdownTriggerText(dropdown, L.selectionTranslateModel + " —");
+      renderSelectionTranslateReasoningOptions("", "");
     }
   };
 
@@ -5730,16 +5739,14 @@ export async function bootstrapSettingTab(
     const { choices } = getModelChoices();
     const savedModel = getPref("authorProfiles.model");
     const savedProvider = getPref("authorProfiles.provider");
-    const previousModel = dropdown.dataset.value || savedModel;
-    const previousProvider = dropdown.dataset.providerId || savedProvider;
-    const selectedChoice = previousModel
-      ? choices.find(
-          (choice) =>
-            choice.model === previousModel &&
-            (choice.providerId || "") === previousProvider,
-        ) || choices.find((choice) => choice.model === previousModel)
+    const selectedChoice = savedModel
+      ? boundChoice(
+          choices,
+          savedModel,
+          savedProvider,
+          getPref("authorProfiles.routeStamp"),
+        )
       : undefined;
-
     menu.innerHTML = "";
 
     const selectChoice = (
@@ -5763,6 +5770,10 @@ export async function bootstrapSettingTab(
       if (persist) {
         setPref("authorProfiles.model", model);
         setPref("authorProfiles.provider", providerId);
+        setPref(
+          "authorProfiles.routeStamp",
+          modelRouteStamp(boundChoice(choices, model, providerId)),
+        );
       }
     };
 
@@ -5817,7 +5828,12 @@ export async function bootstrapSettingTab(
         false,
       );
     } else {
-      selectChoice("", "", L.authorProfilesModelFollow, false);
+      selectChoice(
+        "",
+        "",
+        savedModel ? L.authorProfilesModel + " —" : L.authorProfilesModelFollow,
+        false,
+      );
     }
   };
 
@@ -6702,11 +6718,14 @@ export async function bootstrapSettingTab(
       "font.chatImageScale": "1",
       "selectionTranslate.model": "",
       "selectionTranslate.provider": "",
+      "selectionTranslate.documentRoute": "",
+      "selectionTranslate.routeStamp": "",
       "selectionTranslate.reasoningEffort": "",
       "selectionTranslate.sourceLang": "auto",
       "selectionTranslate.targetLang": "zh-CN",
       "authorProfiles.model": "",
       "authorProfiles.provider": "",
+      "authorProfiles.routeStamp": "",
       "authorProfiles.language": "",
       "translate.sourceLang": "en",
       "translate.targetLang": "zh-CN",
@@ -6737,6 +6756,11 @@ export async function bootstrapSettingTab(
     setBoolPref("authorProfiles.contextMenuEnabled", false);
     setBoolPref("selectionTranslate.enabled", true);
     setBoolPref("selectionTranslate.auto", true);
+    setBoolPref("selectionTranslate.allowDocument", false);
+    documentConsent.checked = false;
+    setBoolPref("memory.enabled", true);
+    memoryCheck.checked = true;
+    memoryRows.replaceChildren();
     setBoolPref("selectionTranslate.showCopyButton", true);
     setBoolPref("selectionTranslate.showAddToNoteButton", true);
     setBoolPref("selectionTranslate.writeToAnnotation", false);
@@ -6900,6 +6924,7 @@ export async function bootstrapSettingTab(
     try {
       await clearAllChatHistory();
       dangerStatus.textContent = L.clearAllHistoryDone;
+      memoryRows.replaceChildren();
       dangerStatus.style.color = "#065f46";
       appendProgress(`✔ ${L.clearAllHistoryDone}`, "#065f46");
     } catch (err) {
@@ -7674,6 +7699,23 @@ export async function bootstrapSettingTab(
     "llm-set-field llm-set-subsection",
   );
 
+  const consentLabel = createEl(doc, "label", "llm-tr-checkbox-label");
+  const documentConsent = createEl(
+    doc,
+    "input",
+    "llm-set-checkbox",
+  ) as HTMLInputElement;
+  documentConsent.type = "checkbox";
+  documentConsent.checked = allowSelectionDocumentContext();
+  const consentText = createEl(doc, "span", "", "");
+  consentLabel.append(documentConsent, consentText);
+  documentConsent.addEventListener("change", () => {
+    const { stamp } = getSelectionDocumentTarget();
+    const enabled = documentConsent.checked && !!stamp;
+    setPref("selectionTranslate.documentRoute", enabled ? stamp : "");
+    setBoolPref("selectionTranslate.allowDocument", enabled);
+    syncDocumentConsent();
+  });
   const selectionTranslateColdStartHint = createEl(
     doc,
     "div",
@@ -7704,13 +7746,31 @@ export async function bootstrapSettingTab(
     selectionTranslateClearBtn,
     selectionTranslateClearStatus,
   );
+  syncDocumentConsent = () => {
+    const zh = getPanelLang().startsWith("zh");
+    const { label, stamp } = getSelectionDocumentTarget();
+    documentConsent.disabled = !stamp;
+    documentConsent.checked = allowSelectionDocumentContext();
+    consentText.textContent =
+      (zh
+        ? "允许将文档上下文发送给所选模型"
+        : "Allow sending document context to the selected model") +
+      (label ? " · " + label : "");
+    selectionTranslateColdStartHint.textContent = zh
+      ? "默认只发送选文。勾选后，PDF 最多发送 18 万字符生成本地术语摘要，EPUB 可发送相关段落。开启自动翻译时，打开阅读面板即可触发 PDF 请求，可能产生费用。"
+      : "Only the selection is sent by default. Enabling this may send up to 180,000 PDF characters for a local summary or relevant EPUB excerpts. With auto-translation on, opening a PDF panel can trigger a billable request.";
+  };
+  syncDocumentConsent();
   selectionTranslateColdStartField.append(
+    consentLabel,
     selectionTranslateColdStartHint,
     selectionTranslateClearRow,
   );
 
   selectionTranslateWrap.append(
     selectionTranslateEnableField,
+    selectionTranslateAutoLabel,
+    selectionTranslateAutoHint,
     selectionTranslateModelField,
     selectionTranslateReasoningFieldEl,
     languageRow,
@@ -7968,7 +8028,102 @@ export async function bootstrapSettingTab(
   const defaultCitationsText = createEl(doc, "span", "", L.defaultCitations);
   defaultCitationsText.id = "llm-default-citations-label";
   defaultCitationsLabel.append(defaultCitationsInput, defaultCitationsText);
-  basicBody.append(langBox, defaultCitationsLabel);
+  const memoryLabel = createEl(doc, "label", "llm-set-radio-label");
+  const memoryCheck = createEl(doc, "input", "llm-set-checkbox");
+  const memoryText = createEl(doc, "span");
+  memoryCheck.type = "checkbox";
+  memoryCheck.checked = getBoolPref("memory.enabled", true);
+  memoryCheck.addEventListener("change", () =>
+    setBoolPref("memory.enabled", memoryCheck.checked),
+  );
+  memoryLabel.append(memoryCheck, memoryText);
+  const memoryToggle = createEl(doc, "button", "llm-set-btn llm-set-btn--pill");
+  memoryToggle.type = "button";
+  const memoryRows = createEl(doc, "div", "llm-set-memory-rows");
+  const localizeMemory = () => {
+    const zh = getPanelLang().startsWith("zh");
+    memoryText.textContent = zh
+      ? "在同一文库的会话间记住我明确表达的偏好"
+      : "Remember my explicit preferences across chats in this library";
+    memoryToggle.textContent = zh
+      ? "管理偏好记忆"
+      : "Manage remembered preferences";
+  };
+  localizeMemory();
+  memoryToggle.addEventListener("click", async () => {
+    if (memoryRows.childElementCount) {
+      memoryRows.replaceChildren();
+      return;
+    }
+    const zh = getPanelLang().startsWith("zh");
+    const show = (msg: string) =>
+      memoryRows.appendChild(createEl(doc, "div", "llm-set-hint", msg));
+    memoryToggle.disabled = true;
+    try {
+      const { resolveMemoryLibraryID, listLibraryMemories, removeMemory } =
+        await import("../utils/memoryStore");
+      const library = resolveMemoryLibraryID();
+      if (!library) {
+        show(zh ? "请先选择文库。" : "Select a library first.");
+        return;
+      }
+      const entries = await listLibraryMemories(library);
+      const active = new Set(
+        (await listLibraryMemories(library, 500, true)).map((row) => row.id),
+      );
+      if (!entries.length)
+        show(zh ? "当前文库没有记忆。" : "No memories in this library.");
+      for (const entry of entries) {
+        const row = createEl(doc, "div", "llm-set-memory-row");
+        const label = createEl(doc, "span");
+        label.style.overflowWrap = "anywhere";
+        label.textContent =
+          (active.has(entry.id)
+            ? ""
+            : zh
+              ? "[旧记录，不会发送] "
+              : "[Legacy, excluded] ") + entry.text;
+        const remove = createEl(
+          doc,
+          "button",
+          "llm-set-btn llm-set-btn--pill",
+          zh ? "删除" : "Delete",
+        );
+        remove.type = "button";
+        remove.addEventListener("click", async () => {
+          remove.disabled = true;
+          try {
+            await removeMemory(entry.id, library);
+            row.remove();
+          } catch {
+            remove.disabled = false;
+            show(
+              zh
+                ? "删除失败，记录仍保留。"
+                : "Delete failed. The memory was kept.",
+            );
+          }
+        });
+        row.append(label, remove);
+        memoryRows.appendChild(row);
+      }
+    } catch {
+      show(
+        zh
+          ? "无法读取记忆，请稍后再试。"
+          : "Cannot load preferences. Try again later.",
+      );
+    } finally {
+      memoryToggle.disabled = false;
+    }
+  });
+  basicBody.append(
+    langBox,
+    defaultCitationsLabel,
+    memoryLabel,
+    memoryToggle,
+    memoryRows,
+  );
   basicBox.append(basicTitle, basicBody);
   root.appendChild(basicBox);
   root.appendChild(connectionModeBox);

@@ -1,4 +1,5 @@
-import { publicationBlocker } from "./translationFailure";
+import { modelRouteStamp } from "../contextPanel/modelChoices";
+import { classifyFailure, publicationBlocker } from "./translationFailure";
 import { confirmPdfLayout } from "./persianLayout";
 import { bindTranslationChoices } from "./translationFields";
 /* ---------------------------------------------------------------------------
@@ -10,7 +11,10 @@ import { bindTranslationChoices } from "./translationFields";
  *   - Handles env setup / path / start / pause / clear button events
  * -------------------------------------------------------------------------*/
 
-import { getModelChoices } from "../contextPanel/setupHandlers/controllers/modelSelectionController";
+import {
+  getModelChoices,
+  boundChoice,
+} from "../contextPanel/setupHandlers/controllers/modelSelectionController";
 import { getPanelI18n, getPanelLang } from "../contextPanel/i18n";
 import { renderReasoningEffortDropdown } from "../contextPanel/reasoningDropdown";
 import {
@@ -26,6 +30,7 @@ import {
   getNumberPref,
   getPersistedTranslateModel,
   getPersistedTranslateProvider,
+  TRANSLATE_ROUTE_PREF,
   getStringPref,
   persistTranslateModel,
   persistTranslateProvider,
@@ -56,10 +61,18 @@ import {
 import {
   inspectTranslationOutputs,
   validateGeneratedManifest,
-  publishTranslationOutputs,
   type OutputPlan,
 } from "./translationOutputs";
 
+import {
+  clearTranslateTempCache,
+  createQueueWorkspace,
+  createSegmentCheckpoint,
+} from "./queueWorkspace";
+import {
+  getTranslationQueue,
+  prepareQueueInput,
+} from "./translationQueueService";
 declare const Zotero: any;
 
 const LOW_SIGNAL_ENGINE_DETAIL_RE =
@@ -309,8 +322,10 @@ export function populateTranslateModelSelector(
   const { choices } = getModelChoices();
   const persisted = getPersistedTranslateModel();
   const persistedProvider = getPersistedTranslateProvider();
-  const prevValue = dropdownEl.dataset.value || persisted;
-  const prevProvider = dropdownEl.dataset.providerId || persistedProvider;
+  const prevValue = persisted || dropdownEl.dataset.value || "";
+  const prevProvider = persisted
+    ? persistedProvider
+    : dropdownEl.dataset.providerId || "";
 
   const trigger = dropdownEl.querySelector(
     ".llm-tr-dropdown-trigger",
@@ -333,13 +348,15 @@ export function populateTranslateModelSelector(
 
   // Group by provider
   let lastProvider = "";
-  let selectedModel = "";
-  let selectedProviderId = "";
+
   const doc = dropdownEl.ownerDocument!;
 
-  const selectItem = (model: string, providerId: string) => {
+  const selectItem = (model: string, providerId: string, persist = true) => {
     dropdownEl.dataset.value = model;
     dropdownEl.dataset.providerId = providerId;
+    dropdownEl.dataset.routeStamp = modelRouteStamp(
+      boundChoice(choices, model, providerId),
+    );
     // Update trigger text
     trigger.textContent = model;
     // Update selected highlight
@@ -355,8 +372,11 @@ export function populateTranslateModelSelector(
     menu!.style.display = "none";
     dropdownEl.classList.remove("open");
     // Persist
-    persistTranslateModel(model);
-    persistTranslateProvider(providerId);
+    if (persist) {
+      persistTranslateModel(model);
+      persistTranslateProvider(providerId);
+      setStringPref(TRANSLATE_ROUTE_PREF, dropdownEl.dataset.routeStamp);
+    }
     refreshTranslateReasoningSelector(dropdownEl, model, providerId);
   };
 
@@ -385,35 +405,24 @@ export function populateTranslateModelSelector(
       selectItem(entry.model, entry.providerId || ""),
     );
     menu.appendChild(item);
-
-    // Match by model + providerId for disambiguation
-    if (
-      (entry.model === prevValue ||
-        entry.model.toLowerCase() === prevValue.toLowerCase()) &&
-      (!prevProvider || entry.providerId === prevProvider)
-    ) {
-      selectedModel = entry.model;
-      selectedProviderId = entry.providerId || "";
-    } else if (
-      !selectedModel &&
-      (entry.model === prevValue ||
-        entry.model.toLowerCase() === prevValue.toLowerCase())
-    ) {
-      selectedModel = entry.model;
-      selectedProviderId = entry.providerId || "";
-    }
   }
-
-  // Apply selection
-  if (!selectedModel) {
-    selectedModel = choices[0]?.model || "";
-    selectedProviderId = choices[0]?.providerId || "";
+  const routeStamp = persisted
+    ? getStringPref(TRANSLATE_ROUTE_PREF)
+    : dropdownEl.dataset.routeStamp;
+  const entry = prevValue
+    ? boundChoice(choices, prevValue, prevProvider, routeStamp)
+    : persistedProvider
+      ? undefined
+      : choices[0];
+  if (!entry) {
+    dropdownEl.dataset.value = "";
+    dropdownEl.dataset.providerId = "";
+    trigger.textContent = getPanelI18n().modelSelectHint;
+    refreshTranslateReasoningSelector(dropdownEl, "", "");
+    return "";
   }
-  if (selectedModel) {
-    selectItem(selectedModel, selectedProviderId);
-  }
-
-  return selectedModel;
+  selectItem(entry.model, entry.providerId || "", false);
+  return entry.model;
 }
 
 /** Show the reasoning efforts the selected translate model supports. */
@@ -462,7 +471,35 @@ type TabController = Pick<
 
 const tabEngine = {
   inspectTranslationOutputs,
-  publishTranslationOutputs,
+  createOutputDir: createQueueWorkspace,
+  async prepareInput(plan: OutputPlan) {
+    getTranslationQueue().assertDeliveryCapacity(plan);
+    return prepareQueueInput(plan);
+  },
+  async publishTranslationOutputs(
+    plan: OutputPlan,
+    files: string[],
+    _completed: string[],
+    _onCell: (id: string, itemID?: number) => void,
+    request: TabRequest,
+    dir: string,
+    warningCount: number,
+  ): Promise<{ itemIDs: number[]; savedFiles: string[]; managed?: boolean }> {
+    const result = await getTranslationQueue().fileSingle(
+      plan,
+      files,
+      dir,
+      {
+        modelName: request.modelName,
+        providerId: request.modelProviderId,
+        routeStamp: request.routeStamp,
+        options: request.options,
+        output: plan.output,
+      },
+      warningCount,
+    );
+    return { ...result, managed: true };
+  },
   resolveTranslationCredentials,
   checkTranslationEnvironment,
   async createController(
@@ -578,8 +615,6 @@ export function initTranslateTab(
   try {
     mountTranslateQueueView(body, () => {
       persistCurrentTranslateOptions(body);
-      persistTranslateModel(modelSelect.dataset.value || "");
-      persistTranslateProvider(modelSelect.dataset.providerId || "");
     });
   } catch (err) {
     ztoolkit?.log?.("AIdea: failed to mount the translation queue view", err);
@@ -762,7 +797,7 @@ export function initTranslateTab(
         const { installOrUpdateTranslationEnvironment } =
           await import("./translationEnvUpdater");
         const result = await installOrUpdateTranslationEnvironment(
-          (step, detail) => {
+          (_step, detail) => {
             consoleLog(
               body,
               detail,
@@ -815,7 +850,7 @@ export function initTranslateTab(
       if (!session.activeController) return;
       try {
         if (session.isPaused) {
-          // Resume from pdf2zh_next's cache with a fresh bridge/OAuth proxy.
+          // Reuse only fully verified, matching segments of this request.
           // Keep the paused controller and original source until a restart is
           // admitted and prepared. A busy/failed attempt must remain resumable.
           if (session.activeRequest) {
@@ -893,9 +928,11 @@ export function refreshTranslateModels(body: Element): void {
 /* ── Internal helpers ── */
 
 interface TabRequest {
+  checkpoint?: ReturnType<typeof createSegmentCheckpoint>;
   pdfPath: string;
   modelName: string;
   modelProviderId: string;
+  routeStamp?: string;
   options: SavedTranslateOptions;
   plan: OutputPlan;
 }
@@ -968,7 +1005,6 @@ const PROGRESS_TIMER_INTERVAL_MS = 250;
 const PROGRESS_SMOOTHING_FACTOR = 0.18;
 const PROGRESS_MIN_STEP = 0.25;
 const PAGE_DURATION_HISTORY_LIMIT = 8;
-const ACTIVE_JOB_LOCK_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 function setSelectedPdfPath(body: Element, pdfPath: string): void {
   getTranslationSession(body).selectedPdfPath = pdfPath;
@@ -1113,7 +1149,6 @@ function _refreshProgressBar(session: TranslationSession, body: Element): void {
   if (fill) {
     const pct = Math.max(0, Math.min(100, session.displayProgressPct));
     fill.style.width = `${pct}%`;
-    const i18n = getPanelI18n();
     const elapsed =
       session.translationStartTime > 0
         ? (Date.now() - session.translationStartTime) / 1000
@@ -1216,85 +1251,6 @@ function resetTranslationSessionUi(
   updateProgress(session, body, 0, "", { force: true });
   restoreTranslationControls(body);
 }
-function isAbsolutePath(path: string): boolean {
-  return (
-    /^[A-Za-z]:[\\/]/.test(path) ||
-    path.startsWith("\\\\") ||
-    path.startsWith("/")
-  );
-}
-
-function resolveChildPath(parent: string, child: string): string {
-  return isAbsolutePath(child) ? child : PathUtils.join(parent, child);
-}
-
-async function isActiveJobDirectory(jobDir: string): Promise<boolean> {
-  const lockPath = PathUtils.join(jobDir, "running.lock");
-  try {
-    if (!(await IOUtils.exists(lockPath))) return false;
-    const text = await IOUtils.readUTF8(lockPath);
-    const data = JSON.parse(text) as { startedAt?: unknown };
-    const startedAt = typeof data.startedAt === "number" ? data.startedAt : 0;
-    if (!Number.isFinite(startedAt) || startedAt <= 0) return true;
-    return Date.now() - startedAt < ACTIVE_JOB_LOCK_MAX_AGE_MS;
-  } catch {
-    return true;
-  }
-}
-
-async function clearTranslateTempCache(): Promise<{
-  removed: number;
-  skippedRunning: number;
-}> {
-  const tempDir = String(PathUtils.tempDir || "").trim();
-  if (!tempDir) return { removed: 0, skippedRunning: 0 };
-
-  const cacheDir = PathUtils.join(tempDir, "aidea-translate");
-  const legacyEntries = [
-    "progress.json",
-    "progress.json.tmp",
-    "config.toml",
-    "task.json",
-    "bridge.log",
-  ];
-
-  let removed = 0;
-  let skippedRunning = 0;
-  for (const entry of legacyEntries) {
-    try {
-      await IOUtils.remove(PathUtils.join(cacheDir, entry), {
-        recursive: true,
-      });
-      removed += 1;
-    } catch {
-      /* file may not exist */
-    }
-  }
-
-  const jobsDir = PathUtils.join(cacheDir, "jobs");
-  try {
-    if (!(await IOUtils.exists(jobsDir))) return { removed, skippedRunning };
-    const children = (await (IOUtils as any).getChildren(jobsDir)) as string[];
-    for (const child of children) {
-      const jobPath = resolveChildPath(jobsDir, String(child));
-      if (await isActiveJobDirectory(jobPath)) {
-        skippedRunning += 1;
-        continue;
-      }
-      try {
-        await IOUtils.remove(jobPath, { recursive: true });
-        removed += 1;
-      } catch {
-        /* ignore per-job cleanup failure */
-      }
-    }
-  } catch {
-    /* ignore cleanup failure */
-  }
-
-  return { removed, skippedRunning };
-}
-
 /** Format seconds to MM:SS or HH:MM:SS */
 function formatDuration(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);
@@ -1508,6 +1464,7 @@ async function prepareTabRequest(
   const model = body.querySelector<HTMLElement>("#llm-tr-model");
   const modelName = model?.dataset.value || "";
   const modelProviderId = model?.dataset.providerId || "";
+  const routeStamp = model?.dataset.routeStamp;
   if (!pdfPath) {
     consoleLog(body, i18n.trLogError(i18n.trNoPdfFound), "error");
     return null;
@@ -1578,6 +1535,7 @@ async function prepareTabRequest(
     pdfPath,
     modelName,
     modelProviderId,
+    routeStamp,
     plan,
     options: {
       ...options,
@@ -1594,7 +1552,8 @@ function stagedFiles(dir: string, manifest: string[]): string[] {
     throw new Error("The engine did not report the output filenames.");
   return manifest.map((entry) => {
     const name = entry.split(/[\\/]/).pop() || "";
-    if (!/\.pdf$/i.test(name)) throw new Error(`Unexpected output: ${entry}`);
+    if (!/(?:\.pdf|\.glossary\.csv)$/i.test(name))
+      throw new Error(`Unexpected output: ${entry}`);
     const file = PathUtils.join(dir, name);
     if (entry !== name && entry !== file)
       throw new Error(`Output outside the task directory: ${entry}`);
@@ -1605,11 +1564,14 @@ function stagedFiles(dir: string, manifest: string[]): string[] {
 async function fileTabResult(
   body: Element,
   engine: typeof tabEngine,
-  plan: OutputPlan,
+  request: TabRequest,
   dir: string,
   manifest: string[],
   elapsed: number,
+  warningCount: number,
 ): Promise<void> {
+  const { plan } = request;
+  const session = getTranslationSession(body);
   const i18n = getPanelI18n();
   const retained = (err: unknown) =>
     consoleLog(
@@ -1630,30 +1592,51 @@ async function fileTabResult(
   // selections. Already-filed cells (especially replacements) are not replayed.
   const completed: string[] = [];
   let failureLine: HTMLDivElement | undefined;
+  let managedByQueue = false;
   const publish = async (): Promise<boolean> => {
     try {
-      const { savedFiles } = await engine.publishTranslationOutputs(
+      const { savedFiles, managed } = await engine.publishTranslationOutputs(
         plan,
         files,
         completed,
         (id) => {
           if (!completed.includes(id)) completed.push(id);
         },
+        request,
+        dir,
+        warningCount,
       );
-      for (const file of savedFiles)
-        consoleLog(body, i18n.trLogOutputFile(file), "success");
+      managedByQueue = !!managed;
+      for (const file of savedFiles) {
+        const line = consoleLog(body, i18n.trLogOutputFile(file), "success");
+        if (line && body.ownerDocument && /\.glossary\.csv$/i.test(file)) {
+          const reveal = body.ownerDocument.createElement("button");
+          reveal.type = "button";
+          reveal.className = "llm-tr-btn llm-tr-btn-small";
+          reveal.textContent = getPanelLang().startsWith("zh")
+            ? "显示术语表"
+            : "Show glossary";
+          reveal.addEventListener("click", () =>
+            Zotero.File.pathToFile(file).reveal(),
+          );
+          line.appendChild(reveal);
+        }
+      }
     } catch (err) {
       failureLine = retained(err);
       return false;
     }
+    updateProgress(session, body, 100, "", { force: true });
+    setProgressState(body, "complete");
     consoleLog(
       body,
       `${i18n.trDone}! ${i18n.trLogTotalTime(formatDuration(elapsed))}`,
       "success",
     );
     consoleLog(body, `─── ${i18n.trLogJobFinished} ───`, "success");
+    if (managedByQueue) return true;
     try {
-      // A glossary or unreported file may be the only copy. Never clean recursively.
+      // Never remove unreported files.
       for (const file of files)
         await IOUtils.remove(file, { ignoreAbsent: true });
       if (!(await IOUtils.getChildren(dir)).length) await IOUtils.remove(dir);
@@ -1695,16 +1678,11 @@ async function runTabTranslation(
   const i18n = getPanelI18n();
   const session = getTranslationSession(body);
   const { pdfPath, modelName, modelProviderId, options, plan } = request;
-  // Always stage in a new directory. The engine must never see a user-selected
-  // destination (it can replace a live PDF before asking us to file anything).
-  const outputDir = PathUtils.join(
-    PathUtils.tempDir,
-    "aidea-translate",
-    "tab-output",
-    `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
+  // Both single and batch results survive a restart until their receipts are durable.
+  let warningCount = 0;
   let manifest: string[] = [];
   let unsafeOutput = "";
+  let recoverableFailure = false;
 
   // Detailed console logging
   const pdfBasename = pdfPath.split(/[\\/]/).pop() || pdfPath;
@@ -1717,7 +1695,6 @@ async function runTabTranslation(
     `🌐 ${i18n.trLogLanguageLabel}: ${options.sourceLang} → ${options.targetLang}`,
     "info",
   );
-  consoleLog(body, `📁 ${i18n.trLogOutputLabel}: ${outputDir}`, "info");
   consoleLog(
     body,
     `📝 ${i18n.trLogOutputFormat(options.generateMono, options.generateDual)}`,
@@ -1741,6 +1718,7 @@ async function runTabTranslation(
     resolved = await engine.resolveTranslationCredentials(
       modelName,
       modelProviderId || undefined,
+      request.routeStamp,
     );
   } catch (err) {
     consoleLog(
@@ -1823,8 +1801,9 @@ async function runTabTranslation(
     if (session.activeController !== controller || session.isPaused) return;
     switch (event.type) {
       case "progress": {
-        const pct = event.data.progress;
-        const msg = event.data.message || "";
+        const pct = Math.min(98, event.data.progress);
+        const msg =
+          event.data.status === "done" ? "" : event.data.message || "";
         const status = event.data.status || "";
         const stage = event.data.stage || "";
         const detail = event.data.detail || "";
@@ -1901,9 +1880,14 @@ async function runTabTranslation(
           unsafeOutput ||= publicationBlocker(event.data)?.detail || "";
         if (status === "done" && event.data.outputFiles?.length) {
           manifest = event.data.outputFiles;
-          for (const f of event.data.outputFiles) {
-            consoleLog(body, `   📄 ${i18n.trLogOutputFile(f)}`, "success");
-          }
+          plan.receipts = event.data.outputReceipts;
+          warningCount =
+            (event.data.warningCount || 0) +
+            Math.max(
+              event.data.errorCount || 0,
+              event.data.errorLines?.length || 0,
+              event.data.hasErrors ? 1 : 0,
+            );
         }
         if (status === "done") {
           const translationSummary = buildTranslationSummaryLine(
@@ -1965,8 +1949,15 @@ async function runTabTranslation(
       case "state":
         if (event.state === "done") {
           _stopProgressTimer(session);
-          updateProgress(session, body, 100, "", { force: true });
-          setProgressState(body, "complete");
+          if (pauseBtn) pauseBtn.disabled = true;
+          updateProgress(session, body, 99, "", { force: true });
+          consoleLog(
+            body,
+            getPanelLang().startsWith("zh")
+              ? "正在验证并保存译文…"
+              : "Verifying and saving outputs…",
+            "info",
+          );
         } else if (event.state === "error") {
           _stopProgressTimer(session);
           setProgressState(body, "stopped");
@@ -1988,6 +1979,7 @@ async function runTabTranslation(
         }
         break;
       case "error":
+        recoverableFailure = classifyFailure(event.message) !== "document";
         consoleLog(body, `❌ ${i18n.trLogError(event.message)}`, "error");
         break;
       case "env_progress":
@@ -1995,11 +1987,18 @@ async function runTabTranslation(
         break;
     }
   });
-  await IOUtils.makeDirectory(outputDir, {
-    createAncestors: true,
-    ignoreExisting: false,
-    permissions: 0o700,
-  });
+  const input = await engine.prepareInput(plan);
+  let outputDir: string;
+  try {
+    outputDir = await engine.createOutputDir();
+    request.checkpoint ??= createSegmentCheckpoint();
+    if (session.activeRequest && session.activeRequest !== request)
+      await session.activeRequest.checkpoint?.dispose();
+  } catch (err) {
+    await input.dispose();
+    throw err;
+  }
+  consoleLog(body, `📁 ${i18n.trLogOutputLabel}: ${outputDir}`, "info");
   session.activeController = controller;
   session.activeRequest = request;
   session.isPaused = false;
@@ -2021,14 +2020,39 @@ async function runTabTranslation(
 
   try {
     await controller.start(
-      buildTranslateParams({
-        pdfPath,
-        outputDir,
-        modelId: creds.modelId,
-        options,
-      }),
+      {
+        ...buildTranslateParams({
+          pdfPath: input.pdfPath,
+          outputDir,
+          modelId: creds.modelId,
+          options,
+        }),
+        segmentCacheDir: request.checkpoint.dir,
+      },
       creds,
     );
+    if (
+      !session.isPaused &&
+      controller.getState() === "error" &&
+      recoverableFailure
+    ) {
+      // Keep the original source and provider binding. A replacement job
+      // discards it only after the new preflight has actually succeeded.
+      session.isPaused = true;
+      if (startBtn) startBtn.style.display = "";
+      if (pauseBtn) {
+        pauseBtn.disabled = false;
+        pauseBtn.textContent = `▶ ${i18n.trResume}`;
+        pauseBtn.className = "llm-tr-btn llm-tr-btn-primary";
+      }
+      consoleLog(
+        body,
+        getPanelLang().startsWith("zh")
+          ? "服务中断，译文尚未保存。恢复原服务后点「继续」，或重新开始新任务。"
+          : "The service stopped. Nothing was published. Restore the selected provider and resume, or start a new job.",
+        "info",
+      );
+    }
     if (!session.isPaused && controller.getState() === "done" && unsafeOutput) {
       consoleLog(
         body,
@@ -2041,10 +2065,11 @@ async function runTabTranslation(
       await fileTabResult(
         body,
         engine,
-        plan,
+        request,
         outputDir,
         manifest,
         (Date.now() - session.translationStartTime) / 1000,
+        warningCount,
       );
   } catch (err) {
     if (err instanceof Error && err.stack) {
@@ -2052,6 +2077,8 @@ async function runTabTranslation(
     }
     consoleLog(body, `❌ ${i18n.trLogError(String(err))}`, "error");
   } finally {
+    await input.dispose();
+    if (!session.isPaused) await request.checkpoint?.dispose();
     _stopProgressTimer(session);
     // An early preflight return or a thrown launch error may have no state event.
     if (

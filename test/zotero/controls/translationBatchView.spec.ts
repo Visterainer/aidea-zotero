@@ -1,3 +1,4 @@
+import { pdfFixture } from "../../pdfTranslator/pdfFixture";
 import { assert } from "chai";
 import {
   mountTranslateBatchView,
@@ -47,6 +48,11 @@ describe("Translate tab batch intake", function () {
     book.setField("title", "Intake test (no PDF)");
     await book.saveTx();
     const draftID = Number.MAX_SAFE_INTEGER;
+    const fixture = await IOUtils.createUniqueDirectory(
+      PathUtils.tempDir,
+      "aidea-drop",
+    );
+    const fixturePath = PathUtils.join(fixture, "Paper.PDF");
     try {
       mountTranslateBatchView(root, lifetime.signal);
       mountTranslateBatchView(root, lifetime.signal);
@@ -106,13 +112,14 @@ describe("Translate tab batch intake", function () {
       }
       assert.equal(opens, 1, "dropping on the tab opens it exactly once");
 
-      // Stage a lightweight source; it never enters the queue or touches disk.
+      // The resolver now checks local availability before accepting a drop.
+      await IOUtils.writeUTF8(fixturePath, pdfFixture("Uppercase PDF"));
       await stageLibraryItems([
         {
           id: draftID,
           isAttachment: () => true,
           isPDFAttachment: () => true,
-          getFilePathAsync: async () => "/test.pdf",
+          getFilePathAsync: async () => fixturePath,
           getDisplayTitle: () => "Staged PDF",
         } as unknown as Zotero.Item,
       ]);
@@ -132,6 +139,7 @@ describe("Translate tab batch intake", function () {
       if (getBatchDraft().some((item) => item.attachmentID === draftID))
         removeDraftItem(draftID);
       root.remove();
+      await IOUtils.remove(fixture, { recursive: true });
       await book.eraseTx();
     }
   });

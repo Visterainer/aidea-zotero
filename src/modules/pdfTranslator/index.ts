@@ -11,8 +11,10 @@ import {
   installOrUpdateTranslationEnvironment,
   verifyTranslationEnvironmentRuntime,
 } from "./translationEnvUpdater";
+import { childProxyEnvironment } from "../../utils/childProxy";
 import { generateConfigToml, generateTaskJson } from "./configWriter";
 import { launchProcess, type RunningProcess } from "./processRunner";
+import { createRunDirectory } from "./queueWorkspace";
 import { ProgressPoller } from "./progressPoller";
 
 declare const Services: any;
@@ -35,8 +37,7 @@ export type TranslateEvent =
  *   await ctrl.start(params);   // kicks off translation
  *   ctrl.pause();               // kills subprocess
  *   ctrl.abort();               // stops subprocess and returns to idle
- *   await ctrl.start(params);   // resumes (pdf2zh_next cached pages)
- *   ctrl.clearCache(dir);
+ *   await ctrl.start(params);   // resumes via matching private checkpoints
  */
 export class TranslateController {
   private state: TranslateState = "idle";
@@ -98,19 +99,8 @@ export class TranslateController {
     }
 
     /* 2. Temp file paths */
-    const tempDir = String(PathUtils.tempDir || "").trim();
-    if (!tempDir) {
-      throw new Error(
-        "Cannot resolve temporary directory (PathUtils.tempDir is empty)",
-      );
-    }
-    const jobId = this.createJobId();
-    const rootTmpDir = PathUtils.join(tempDir, "aidea-translate");
-    const jobsTmpDir = PathUtils.join(rootTmpDir, "jobs");
-    const tmpDir = PathUtils.join(jobsTmpDir, jobId);
-    await IOUtils.makeDirectory(rootTmpDir, { ignoreExisting: true });
-    await IOUtils.makeDirectory(jobsTmpDir, { ignoreExisting: true });
-    await IOUtils.makeDirectory(tmpDir, { ignoreExisting: true });
+    const tmpDir = await createRunDirectory();
+    const jobId = PathUtils.filename(tmpDir);
 
     const configPath = PathUtils.join(tmpDir, "config.toml");
     const taskPath = PathUtils.join(tmpDir, "task.json");
@@ -142,12 +132,14 @@ export class TranslateController {
       noWatermark: params.noWatermark,
       enableJsonModeIfRequested:
         credentials.oauthProxy?.provider === "openai-codex",
-      ignoreCache: credentials.oauthProxy?.provider === "openai-codex",
+      poolMaxWorker: params.poolMaxWorker ?? 1,
     });
     await IOUtils.writeUTF8(configPath, toml);
 
     /* 4. Write task.json */
+    const childProxy = await childProxyEnvironment();
     const taskJson = generateTaskJson({
+      childProxy,
       pdf2zhBin: env.pdf2zhBin,
       pdfPath: params.pdfPath,
       outputDir: params.outputDir,
@@ -177,6 +169,8 @@ export class TranslateController {
       keepAppendixTranslated: params.keepAppendixTranslated,
       protectAuthorBlock: params.protectAuthorBlock,
       oauthProxy: credentials.oauthProxy,
+      providerId: credentials.providerId,
+      segmentCacheDir: params.segmentCacheDir,
     });
 
     /* 5. Clean stale progress file */
@@ -239,10 +233,35 @@ export class TranslateController {
     }
 
     /* 8. Start progress poller */
+    // A report can arrive before the bridge has flushed and exited. Do not
+    // release ownership or hand output to Zotero until both signals agree.
+    const terminal: { report?: ProgressData } = {};
     const poller = new ProgressPoller(progressPath, (data) => {
-      if (generation !== this.runGeneration) return;
+      if (generation !== this.runGeneration || this.state !== "running") return;
+      if (data.status === "done") {
+        if (
+          data.outputFiles?.length &&
+          data.outputFiles.every((file) => {
+            const receipt = data.outputReceipts?.[file];
+            return (
+              receipt &&
+              receipt.size > 0 &&
+              /^[0-9a-f]{64}$/i.test(receipt.sha256)
+            );
+          })
+        ) {
+          terminal.report = data;
+          return;
+        }
+        data = {
+          ...data,
+          status: "error",
+          progress: 0,
+          message:
+            "Translation engine did not supply verified output receipts.",
+        };
+      }
       this.callback({ type: "progress", data });
-      if (data.status === "done") this.setState("done");
       if (data.status === "error") {
         this.setState("error");
         const detail = (data.errorDetail || "").trim();
@@ -272,9 +291,15 @@ export class TranslateController {
         }
       }
       if (generation !== this.runGeneration) return;
-      if (exitCode === 0 && this.state === "running") {
-        // Poller didn't catch it — force done
+      if (exitCode === 0 && this.state === "running" && terminal.report) {
+        this.callback({ type: "progress", data: terminal.report });
         this.setState("done");
+      } else if (exitCode === 0 && this.state === "running") {
+        this.setState("error");
+        this.callback({
+          type: "error",
+          message: "Translation ended without a verified output report.",
+        });
       } else if (exitCode !== 0 && this.state === "running") {
         this.setState("error");
         this.callback({
@@ -330,17 +355,6 @@ export class TranslateController {
     this.setState("idle");
   }
 
-  /* ── Clear output cache ── */
-
-  async clearCache(outputDir: string): Promise<void> {
-    try {
-      await IOUtils.remove(outputDir, { recursive: true });
-    } catch {
-      /* directory may not exist */
-    }
-    this.setState("idle");
-  }
-
   /* ── Internals ── */
 
   private setState(s: TranslateState): void {
@@ -357,21 +371,6 @@ export class TranslateController {
     } catch {
       /* ignore */
     }
-  }
-
-  private createJobId(): string {
-    const now = new Date();
-    const stamp = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-      String(now.getHours()).padStart(2, "0"),
-      String(now.getMinutes()).padStart(2, "0"),
-      String(now.getSeconds()).padStart(2, "0"),
-      String(now.getMilliseconds()).padStart(3, "0"),
-    ].join("");
-    const suffix = Math.random().toString(36).slice(2, 8);
-    return `${stamp}-${suffix}`;
   }
 
   /** Resolve path to addon/scripts/aidea_bridge.py */
@@ -460,6 +459,7 @@ export class TranslateController {
         .replace(/\/+$/, "");
       const scripts = [
         "aidea_bridge.py",
+        "aidea_completion.py",
         "aidea_scan_ocr.py",
         "aidea_pdf_text.py",
         "aidea_pdf_pipeline.py",

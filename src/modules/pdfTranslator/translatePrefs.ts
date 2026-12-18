@@ -10,6 +10,7 @@ import { config } from "../../../package.json";
 declare const Zotero: any;
 
 export const TRANSLATE_MODEL_PREF = "lastUsedModelName.translate";
+export const TRANSLATE_ROUTE_PREF = "lastUsedModelRoute.translate";
 export const TRANSLATE_PROVIDER_PREF = "lastUsedModelProvider.translate";
 export const TRANSLATE_PREFS = {
   sourceLang: "translate.sourceLang",

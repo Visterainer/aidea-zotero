@@ -107,18 +107,54 @@ function normalizeRenderedHeadingLevel(html: string): string {
     .replace(/<\/h4>/gi, "</h3>");
 }
 
+// Inline digest travels with the managed note. Unknown, edited or normalized
+// HTML is treated as personal work, even when its original title still matches.
+const digestAttr = / data-aidea-generated="([a-f0-9]{64})"/;
+async function noteDigest(html: string): Promise<string> {
+  const normalized = html
+    .replace(`<!-- ${NOTE_MARKER} -->`, "")
+    .replace(digestAttr, "");
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(normalized),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export async function saveAuthorProfileNote(
   parentItem: Zotero.Item,
   result: AuthorProfileResult,
+  signal?: AbortSignal,
 ): Promise<"created" | "updated"> {
-  const html = buildNoteHtml(result);
-  const existing = await findAuthorProfileNote(parentItem);
-  if (existing) {
+  const checkCancelled = () => {
+    if (signal?.aborted) throw new Error("Author profile generation cancelled");
+  };
+  checkCancelled();
+  const rendered = buildNoteHtml(result);
+  const html = rendered.replace(
+    /^<p /,
+    `<p data-aidea-generated="${await noteDigest(rendered)}" `,
+  );
+  for (const existing of await getChildNotes(parentItem)) {
+    if (!isAuthorProfileNote(existing)) continue;
+    const original = existing.getNote();
+    const expected = digestAttr.exec(original)?.[1];
+    if (!expected || expected !== (await noteDigest(original))) continue;
+    checkCancelled();
+    // No await between rechecking and replacing the note.
+    if (existing.deleted || existing.getNote() !== original) continue;
     existing.setNote(html);
-    await existing.saveTx();
+    try {
+      await existing.saveTx();
+    } catch (error) {
+      if (existing.getNote() === html) existing.setNote(original);
+      throw error;
+    }
     return "updated";
   }
-
+  checkCancelled();
   const note = new Zotero.Item("note");
   note.libraryID = parentItem.libraryID;
   note.parentID = parentItem.id;

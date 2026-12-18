@@ -282,6 +282,93 @@ describe("oauthCli Copilot temperature handling", function () {
     globalThis.fetch = originalFetch as typeof globalThis.fetch;
   });
 
+  for (const buffered of [false, true]) {
+    it(`checks both JSON replies and damaged SSE when buffered=${buffered}`, async function () {
+      setOAuthPref("oauthCopilotGithubToken", "github-token");
+      setOAuthPref(
+        "oauthCopilotApiToken",
+        JSON.stringify({
+          token: "test;proxy-ep=proxy.reply.test;",
+          expiresAt: Date.now() + 3600000,
+        }),
+      );
+      const provider = "github-copilot";
+      const endpoints: [string, string, unknown, string][] = [
+        [
+          "gpt-5.3-codex",
+          "/responses",
+          { status: "completed", output_text: "完整" },
+          "完整",
+        ],
+        [
+          "chat-alias",
+          "/chat/completions",
+          {
+            choices: [{ message: { content: "完整" }, finish_reason: "stop" }],
+          },
+          "完整",
+        ],
+        [
+          "claude-sonnet-4.5",
+          "/v1/messages",
+          {
+            type: "message",
+            content: [
+              { type: "text", text: "第1段" },
+              { type: "text", text: "第2段" },
+            ],
+            stop_reason: "end_turn",
+          },
+          "第1段第2段",
+        ],
+      ];
+      setOAuthPref(
+        "oauthModelListCache",
+        JSON.stringify({
+          [provider]: endpoints.map(([id, path]) => ({
+            id,
+            supportedEndpoints: [path],
+            policyState: "enabled",
+          })),
+        }),
+      );
+      let raw = "";
+      globalThis.fetch = (async () =>
+        buffered
+          ? ({
+              ok: true,
+              status: 200,
+              body: null,
+              text: async () => raw,
+            } as Response)
+          : new Response(raw)) as typeof globalThis.fetch;
+      const events: string[] = [];
+      const answer = (model: string) =>
+        chatWithProviderOAuth({
+          provider,
+          model,
+          prompt: "test",
+          onStreamIssue: (i) => events.push(i),
+        });
+      for (const [model, , data, expected] of endpoints) {
+        raw = JSON.stringify(data, null, 2);
+        assert.equal(await answer(model), expected, model);
+        assert.isEmpty(events);
+      }
+      raw =
+        'data: {"choices":[{"delta":{"content":"part"}}]}\n\ndata: {broken\n\ndata: [DONE]';
+      assert.equal(await answer("chat-alias"), "part");
+      assert.deepEqual(events, ["interrupted"]);
+      raw = JSON.stringify({
+        status: "incomplete",
+        incomplete_details: { reason: "max_output_tokens" },
+        output_text: "part",
+      });
+      assert.equal(await answer("gpt-5.3-codex"), "part");
+      assert.deepEqual(events, ["interrupted", "limit"]);
+    });
+  }
+
   it("does not send temperature for Copilot Responses models even when configured", async function () {
     setOAuthPref("oauthCopilotGithubToken", "github-token");
     setOAuthPref(

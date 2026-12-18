@@ -217,9 +217,9 @@ assert_eq(
 
 print("\n=== figure overlay page detection ===")
 assert_eq(
-    _is_figure_overlay_page_text("The Law\\n<EOS>\\n<pad>"),
+    _is_figure_overlay_page_text("Figure 3. The distribution of outcomes"),
     True,
-    "detects figure pages via eos/pad markers",
+    "detects natural numbered figure captions",
 )
 assert_eq(
     _is_figure_overlay_page_text("Regular body paragraph without markers"),
@@ -445,7 +445,7 @@ def capture_codex_post(
     captured_codex["payload"] = payload
     captured_codex["headers"] = headers
     captured_codex["max_attempts"] = max_attempts
-    return json.dumps({"output_text": "translated text"})
+    return json.dumps({"output_text": "translated text" if payload["model"] == "gpt-5.6-luna" else '{"text":"translated text"}'})
 
 
 try:

@@ -45,8 +45,9 @@ console.log("\n=== generateConfigToml ===");
   assert(toml.includes('lang_out = "zh-CN"'), "sets target language");
   assert(toml.includes("qps = 10"), "sets QPS");
   assert(
-    toml.includes("ignore_cache = false"),
-    "uses translation cache by default",
+    toml.includes("ignore_cache = true") &&
+      toml.includes("pool_max_workers = 1\nterm_pool_max_workers = 1"),
+    "isolates engine caches and enforces the single worker default",
   );
   assert(toml.includes("no_dual = false"), "dual mode enabled");
   assert(toml.includes("no_mono = false"), "mono mode enabled");
@@ -99,11 +100,12 @@ console.log("\n=== generateConfigToml ===");
     qps: 10,
     noDual: false,
     noMono: false,
-    ignoreCache: true,
+    poolMaxWorker: 2,
   });
 
   assert(
-    toml.includes("ignore_cache = true"),
+    toml.includes("ignore_cache = true") &&
+      toml.includes("pool_max_workers = 2\nterm_pool_max_workers = 2"),
     "can bypass stale translation cache",
   );
 }

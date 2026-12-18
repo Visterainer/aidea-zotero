@@ -178,6 +178,29 @@ describe("author profile title-search matching", function () {
       assert.lengthOf(notes, 2);
       assert.equal(notes[0].html, personalHtml);
       assert.include(notes[1].html, "Profile v2");
+      notes[1].html += "<p>Personal annotation</p>";
+      assert.equal(
+        await saveAuthorProfileNote(parent, {
+          ...result,
+          markdown: "Profile v3",
+        }),
+        "created",
+      );
+      assert.include(notes[1].html, "Personal annotation");
+      assert.lengthOf(notes, 3);
+      assert.equal(
+        await saveAuthorProfileNote(parent, {
+          ...result,
+          markdown: "Profile v4",
+        }),
+        "updated",
+      );
+      assert.include(notes[2].html, "Profile v4");
+      const controller = new AbortController();
+      const pending = saveAuthorProfileNote(parent, result, controller.signal);
+      controller.abort();
+      assert.match(await pending.then(() => "resolved", String), /cancelled/);
+      assert.include(notes[2].html, "Profile v4");
     } finally {
       (globalThis as any).Zotero = previous;
     }

@@ -23,10 +23,22 @@ function childAttachments(parent: ZItem): ZItem[] {
     .filter(isPdfAttachment);
 }
 
+/** Only an explicit attachment selection may translate a previous translation. */
+function managedTranslation(item: ZItem, path = ""): boolean {
+  const name = item.attachmentFilename || fileBaseName(path);
+  return (
+    !!item.hasTag?.(TRANSLATION_TAG) ||
+    /^AIdea-(?:attachment|folder)-.+\.(?:mono|dual)\.pdf$/i.test(name) ||
+    /\.no_watermark\.[a-z]{2,3}(?:-[a-z0-9]+)*\.(?:mono|dual)\.pdf$/i.test(name)
+  );
+}
+
 export function findPdfAttachment(item: ZItem): ZItem | null {
   if (!item || item.deleted) return null;
   if (item.isAttachment?.()) return isPdfAttachment(item) ? item : null;
-  return item.isRegularItem?.() ? childAttachments(item)[0] || null : null;
+  return item.isRegularItem?.()
+    ? childAttachments(item).find((a) => !managedTranslation(a)) || null
+    : null;
 }
 
 export interface SourcePdf {
@@ -48,10 +60,25 @@ export async function resolveSourcePdf(item: ZItem): Promise<SourcePdf | null> {
     candidates.push(...childAttachments(item));
   }
   for (const attachment of new Set(candidates)) {
-    if (!isPdfAttachment(attachment)) continue;
+    if (
+      !attachment ||
+      attachment.deleted ||
+      attachment.isPDFAttachment?.() === false
+    )
+      continue;
     try {
-      const pdfPath = await attachment.getFilePathAsync();
-      if (pdfPath) return { attachment, pdfPath };
+      const raw =
+        attachment.getFilePath?.() || (await attachment.getFilePathAsync?.());
+      if (!raw || !/\.pdf$/i.test(raw)) continue;
+      if (!item.isAttachment?.() && managedTranslation(attachment, raw))
+        continue;
+      if (
+        typeof IOUtils !== "undefined" &&
+        typeof IOUtils.exists === "function" &&
+        !(await IOUtils.exists(raw))
+      )
+        continue;
+      return { attachment, pdfPath: String(raw) };
     } catch {
       /* A different child may have a local copy. */
     }

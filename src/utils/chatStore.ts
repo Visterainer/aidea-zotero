@@ -1,3 +1,4 @@
+import { forgetConversationMemories } from "./memoryStore";
 import type { MentionSnapshot } from "../modules/contextPanel/mentionSources";
 import {
   clearReboundPaperKeys,
@@ -53,6 +54,8 @@ export type ContextRefsJson = {
   unavailableAttachments?: string[];
   webSources?: WebSourceRef[];
   linkCards?: LinkCardMetadata[];
+  streamIssue?: import("./streamCompletion").StreamIssue;
+  attachmentFallback?: boolean;
 };
 
 export type StoredChatMessage = {
@@ -333,6 +336,14 @@ async function initializeChatStore(): Promise<void> {
     const paperColumns = (await Zotero.DB.queryAsync(
       `PRAGMA table_info(${PAPER_CONVERSATIONS_TABLE})`,
     )) as Array<{ name?: unknown }> | undefined;
+    if (!paperColumns?.some((c) => c?.name === "source_library_id"))
+      await Zotero.DB.queryAsync(
+        `ALTER TABLE ${PAPER_CONVERSATIONS_TABLE} ADD COLUMN source_library_id INTEGER`,
+      );
+    if (!paperColumns?.some((c) => c?.name === "source_item_key"))
+      await Zotero.DB.queryAsync(
+        `ALTER TABLE ${PAPER_CONVERSATIONS_TABLE} ADD COLUMN source_item_key TEXT`,
+      );
     if (!paperColumns?.some((c) => c?.name === "is_pinned")) {
       await Zotero.DB.queryAsync(
         `ALTER TABLE ${PAPER_CONVERSATIONS_TABLE} ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`,
@@ -1615,24 +1626,97 @@ export async function updateLatestAssistantMessage(
   });
 }
 
-export async function clearConversation(
-  conversationKey: number,
-): Promise<void> {
-  const normalizedKey = normalizeConversationKey(conversationKey);
-  if (!normalizedKey) return;
+export type ChatDeletion = {
+  conversationKey: number;
+  kind: "paper" | "global" | "content";
+};
+const removedListeners = new Set<(entry: ChatDeletion) => void>();
+export function onConversationRemoved(listener: (entry: ChatDeletion) => void) {
+  removedListeners.add(listener);
+  return () => removedListeners.delete(listener);
+}
 
-  await Zotero.DB.executeTransaction(async () => {
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_MESSAGES_TABLE}
-       WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_TREE_STATE_TABLE}
-       WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
+async function withHistoryChange<T>(run: () => Promise<T>) {
+  if (clearingHistory) throw new Error(historyClearInProgressMessage);
+  for (const blocker of chatHistoryClearBlockers) {
+    const reason = blocker();
+    if (reason) throw new Error(reason);
+  }
+  clearingHistory = true;
+  try {
+    return await run();
+  } finally {
+    clearingHistory = false;
+  }
+}
+
+/** Message tree, provenance, mentions and blob ownership change atomically.
+ * In-memory views and legacy files are invalidated only after commit. */
+export async function removeChatConversations(
+  entries: readonly ChatDeletion[],
+) {
+  const targets = new Map<number, ChatDeletion>();
+  for (const { conversationKey, kind } of entries) {
+    const key = normalizeConversationKey(conversationKey);
+    if (key) targets.set(key, { conversationKey: key, kind });
+  }
+  if (!targets.size) return;
+  await withHistoryChange(async () => {
+    await Zotero.DB.executeTransaction(async () => {
+      const refs = await Zotero.DB.valueQueryAsync(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='zotero_ai_attachment_refs'",
+      );
+      const selected = [...targets.values()];
+      for (let offset = 0; offset < selected.length; offset += 400) {
+        const batch = selected.slice(offset, offset + 400);
+        const keys = batch.map((item) => item.conversationKey);
+        const marks = keys.map(() => "?").join(",");
+        for (const table of [CHAT_MESSAGES_TABLE, CHAT_TREE_STATE_TABLE])
+          await Zotero.DB.queryAsync(
+            `DELETE FROM ${table} WHERE conversation_key IN (${marks})`,
+            keys,
+          );
+        if (refs)
+          await Zotero.DB.queryAsync(
+            `DELETE FROM zotero_ai_attachment_refs WHERE owner_type='conversation' AND owner_id IN (${marks})`,
+            keys,
+          );
+        const onlyContent = batch
+          .filter((row) => row.kind === "content")
+          .map((row) => row.conversationKey);
+        if (onlyContent.length) await forgetConversationMemories(onlyContent);
+        for (const kind of ["paper", "global"] as const) {
+          const deleted = batch
+            .filter((row) => row.kind === kind)
+            .map((row) => row.conversationKey);
+          if (!deleted.length) continue;
+          const table =
+            kind === "paper"
+              ? PAPER_CONVERSATIONS_TABLE
+              : GLOBAL_CONVERSATIONS_TABLE;
+          await Zotero.DB.queryAsync(
+            `DELETE FROM ${table} WHERE conversation_key IN (${deleted.map(() => "?").join(",")})`,
+            deleted,
+          );
+          await deleteTransferSourceRows(deleted);
+        }
+      }
+    });
+    for (const entry of targets.values()) {
+      if (entry.kind !== "content")
+        forgetReboundPaperKey(entry.conversationKey);
+      for (const listener of removedListeners) {
+        try {
+          listener(entry);
+        } catch (err) {
+          ztoolkit.log("AIdea: post-delete refresh failed", err);
+        }
+      }
+    }
   });
+}
+export async function clearConversation(conversationKey: number) {
+  await removeChatConversations([{ conversationKey, kind: "content" }]);
 }
 
 export async function pruneConversation(
@@ -1897,6 +1981,7 @@ const TRANSFER_SOURCES_TABLE = "zotero_ai_transfer_sources";
  * Must run inside the caller's transaction. `keys` undefined clears all.
  */
 async function deleteTransferSourceRows(keys?: readonly number[]) {
+  await forgetConversationMemories(keys);
   const exists = await Zotero.DB.valueQueryAsync(
     `SELECT name FROM sqlite_master WHERE type='table' AND name='${TRANSFER_SOURCES_TABLE}'`,
   );
@@ -1913,76 +1998,23 @@ async function deleteTransferSourceRows(keys?: readonly number[]) {
   );
 }
 
-export async function deleteGlobalConversation(
-  conversationKey: number,
-): Promise<void> {
-  const normalizedKey = normalizeConversationKey(conversationKey);
-  if (!normalizedKey) return;
-  await Zotero.DB.executeTransaction(async () => {
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_MESSAGES_TABLE}
-       WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_TREE_STATE_TABLE}
-       WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${GLOBAL_CONVERSATIONS_TABLE}
-       WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await deleteTransferSourceRows([normalizedKey]);
-  });
-  forgetReboundPaperKey(normalizedKey);
+export async function deleteGlobalConversation(conversationKey: number) {
+  await removeChatConversations([{ conversationKey, kind: "global" }]);
 }
-
 export async function deleteAllGlobalConversationsByLibrary(
   libraryID: number,
 ): Promise<number[]> {
-  const normalizedLibraryID = normalizeLibraryID(libraryID);
-  if (!normalizedLibraryID) return [];
-
-  return await Zotero.DB.executeTransaction(async () => {
-    const rows = (await Zotero.DB.queryAsync(
-      `SELECT conversation_key AS conversationKey
-       FROM ${GLOBAL_CONVERSATIONS_TABLE}
-       WHERE library_id = ?`,
-      [normalizedLibraryID],
-    )) as Array<{ conversationKey?: unknown }> | undefined;
-
-    if (!rows?.length) return [];
-
-    const deletedKeys: number[] = [];
-    for (const row of rows) {
-      const key = Number(row.conversationKey);
-      if (!Number.isFinite(key) || key <= 0) continue;
-      deletedKeys.push(Math.floor(key));
-    }
-    if (!deletedKeys.length) return [];
-
-    const placeholders = deletedKeys.map(() => "?").join(",");
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_MESSAGES_TABLE}
-       WHERE conversation_key IN (${placeholders})`,
-      deletedKeys,
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_TREE_STATE_TABLE}
-       WHERE conversation_key IN (${placeholders})`,
-      deletedKeys,
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${GLOBAL_CONVERSATIONS_TABLE}
-       WHERE library_id = ?`,
-      [normalizedLibraryID],
-    );
-    await deleteTransferSourceRows(deletedKeys);
-
-    return deletedKeys;
-  });
+  const id = normalizeLibraryID(libraryID);
+  if (!id) return [];
+  const rows = (await Zotero.DB.queryAsync(
+    `SELECT conversation_key AS conversationKey FROM ${GLOBAL_CONVERSATIONS_TABLE} WHERE library_id=?`,
+    [id],
+  )) as { conversationKey: number }[];
+  const keys = (rows || []).map((r) => r.conversationKey);
+  await removeChatConversations(
+    keys.map((conversationKey) => ({ conversationKey, kind: "global" })),
+  );
+  return keys;
 }
 
 const chatHistoryClearedListeners = new Set<() => void>();
@@ -2036,17 +2068,7 @@ export async function withChatHistoryRequest<T>(
 }
 
 export async function clearAllChatHistory(): Promise<void> {
-  if (clearingHistory) throw new Error(historyClearInProgressMessage);
-  for (const blocker of chatHistoryClearBlockers) {
-    const reason = blocker();
-    if (reason) throw new Error(reason);
-  }
-  clearingHistory = true;
-  try {
-    await clearStoredHistoryAndNotify();
-  } finally {
-    clearingHistory = false;
-  }
+  await withHistoryChange(clearStoredHistoryAndNotify);
 }
 
 async function clearStoredHistoryAndNotify(): Promise<void> {
@@ -2056,15 +2078,6 @@ async function clearStoredHistoryAndNotify(): Promise<void> {
     await Zotero.DB.queryAsync(`DELETE FROM ${GLOBAL_CONVERSATIONS_TABLE}`);
     await Zotero.DB.queryAsync(`DELETE FROM ${PAPER_CONVERSATIONS_TABLE}`);
     await deleteTransferSourceRows();
-    // Memories are snippets captured from these chats (they can include
-    // personal details) and keep being injected into prompts, so "clear all"
-    // has to cover them as well.
-    const hasMemories = await Zotero.DB.valueQueryAsync(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='zotero_ai_memories'",
-    );
-    if (hasMemories) {
-      await Zotero.DB.queryAsync("DELETE FROM zotero_ai_memories");
-    }
     const hasAttachmentRefs = await Zotero.DB.valueQueryAsync(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='zotero_ai_attachment_refs'",
     );
@@ -2112,11 +2125,19 @@ export async function createPaperConversation(
     const nextKey = Number.isFinite(maxKey)
       ? Math.max(PAPER_CONVERSATION_KEY_BASE, Math.floor(maxKey) + 1)
       : PAPER_CONVERSATION_KEY_BASE;
+    const source = Zotero.Items?.get?.(normalizedParent) || null;
     await Zotero.DB.queryAsync(
       `INSERT INTO ${PAPER_CONVERSATIONS_TABLE}
-        (conversation_key, parent_item_id, created_at, title, title_state, citations_enabled)
-       VALUES (?, ?, ?, NULL, 'pending', ?)`,
-      [nextKey, normalizedParent, createdAt, Number(defaultCitationsEnabled())],
+        (conversation_key, parent_item_id, created_at, title, title_state, citations_enabled,source_library_id,source_item_key)
+       VALUES (?, ?, ?, NULL, 'pending', ?,?,?)`,
+      [
+        nextKey,
+        normalizedParent,
+        createdAt,
+        Number(defaultCitationsEnabled()),
+        source?.libraryID || null,
+        source?.key || null,
+      ],
     );
     return nextKey;
   });
@@ -2211,27 +2232,8 @@ export async function listPaperConversations(
   return results;
 }
 
-export async function deletePaperConversation(
-  conversationKey: number,
-): Promise<void> {
-  const normalizedKey = normalizeConversationKey(conversationKey);
-  if (!normalizedKey) return;
-  await Zotero.DB.executeTransaction(async () => {
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_MESSAGES_TABLE} WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${CHAT_TREE_STATE_TABLE} WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${PAPER_CONVERSATIONS_TABLE} WHERE conversation_key = ?`,
-      [normalizedKey],
-    );
-    await deleteTransferSourceRows([normalizedKey]);
-  });
-  forgetReboundPaperKey(normalizedKey);
+export async function deletePaperConversation(conversationKey: number) {
+  await removeChatConversations([{ conversationKey, kind: "paper" }]);
 }
 
 export async function touchPaperConversationTitle(

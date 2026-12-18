@@ -1,3 +1,7 @@
+import {
+  childProxyValues,
+  childProxyEnvironment,
+} from "../src/utils/childProxy";
 import { assert } from "chai";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -6,8 +10,6 @@ import path from "node:path";
 import {
   checkOAuthCliEnvironmentUpdates,
   deriveCodexStandaloneBinDirs,
-  decideSystemProxySync,
-  shouldReleaseManagedProxy,
   getCodexStandaloneInstallCommand,
   getProviderCliSpec,
   getSystemProxySignature,
@@ -284,74 +286,61 @@ describe("oauthCli environment helpers", function () {
     );
   });
 
-  it("should release only an untouched AIdea-managed proxy", function () {
-    const managed = {
-      currentType: 1,
-      currentSignature: "http=127.0.0.1:7890",
-      autoApplied: true,
-      lastSignature: "http=127.0.0.1:7890",
+  it("keeps direct, manual and system proxy choices local to children", async function () {
+    const system = {
+      httpHost: "localhost",
+      httpPort: 7897,
+      httpsHost: "localhost",
+      httpsPort: 7898,
     };
-    assert.isTrue(shouldReleaseManagedProxy(managed));
-    // The user edited the proxy after we applied it.
-    assert.isFalse(
-      shouldReleaseManagedProxy({
-        ...managed,
-        currentSignature: "http=10.0.0.2:8080",
-      }),
+    assert.equal(childProxyValues({ type: 0 }, system).NO_PROXY, "*");
+    const manual = childProxyValues(
+      { ...system, type: 1, httpsPort: 7890 },
+      system,
     );
-    // A proxy the plugin never applied.
-    assert.isFalse(
-      shouldReleaseManagedProxy({ ...managed, autoApplied: false }),
-    );
-    // Zotero is no longer on a manual proxy.
-    assert.isFalse(shouldReleaseManagedProxy({ ...managed, currentType: 5 }));
-    assert.isFalse(
-      shouldReleaseManagedProxy({ ...managed, lastSignature: "" }),
-    );
-  });
-
-  it("should update AIdea-managed proxy but preserve user-managed proxy", function () {
+    assert.equal(manual.HTTPS_PROXY, "http://localhost:7890");
+    assert.equal(manual.http_proxy, "http://localhost:7897");
+    assert.include(manual.NO_PROXY, "127.0.0.1");
     assert.equal(
-      decideSystemProxySync({
-        currentType: 1,
-        currentSignature: "http=127.0.0.1:7890",
-        systemSignature: "http=127.0.0.1:7897",
-        autoApplied: true,
-        lastSignature: "http=127.0.0.1:7890",
-        currentLoopback: true,
-        systemLoopback: true,
-      }),
-      "update-managed",
+      childProxyValues({ type: 5 }, system).https_proxy,
+      "http://localhost:7898",
     );
-
-    assert.equal(
-      decideSystemProxySync({
-        currentType: 1,
-        currentSignature: "http=192.168.1.10:8080",
-        systemSignature: "http=127.0.0.1:7897",
-        autoApplied: false,
-        lastSignature: "",
-        currentLoopback: false,
-        systemLoopback: true,
-        forceRefresh: true,
+    assert.deepEqual(childProxyValues({ type: 5 }, null), {});
+    assert.deepEqual(childProxyValues({ type: 2 }, system), {});
+    assert.deepEqual(
+      childProxyValues({
+        type: 1,
+        httpHost: "username:password@proxy",
+        httpPort: 80,
       }),
-      "skip-user-managed",
+      {},
     );
-  });
-
-  it("should adopt legacy loopback proxy during forced refresh", function () {
-    assert.equal(
-      decideSystemProxySync({
-        currentType: 1,
-        currentSignature: "http=127.0.0.1:7890",
-        systemSignature: "http=127.0.0.1:7897",
-        autoApplied: false,
-        lastSignature: "",
-        currentLoopback: true,
-        systemLoopback: true,
-        forceRefresh: true,
-      }),
-      "adopt-legacy-loopback",
-    );
+    const g = globalThis as any;
+    const before = { Cc: g.Cc, Ci: g.Ci };
+    const writes: string[] = [];
+    try {
+      g.Ci = {};
+      g.Cc = new Proxy(
+        {},
+        {
+          get: () => ({
+            getService: () => ({
+              getIntPref: (k: string) => (k.endsWith(".type") ? 1 : 7891),
+              getCharPref: () => "localhost",
+              set: (k: string) => writes.push(k),
+              setIntPref: (k: string) => writes.push(k),
+              setCharPref: (k: string) => writes.push(k),
+            }),
+          }),
+        },
+      );
+      assert.equal(
+        (await childProxyEnvironment()).HTTPS_PROXY,
+        "http://localhost:7891",
+      );
+      assert.deepEqual(writes, []);
+    } finally {
+      Object.assign(g, before);
+    }
   });
 });

@@ -3,7 +3,6 @@ import type { DocumentKind } from "./document/types";
 import type {
   Message,
   DocumentTextContext,
-  CustomShortcut,
   ChatAttachment,
   SelectedTextContext,
   PaperContextRef,
@@ -63,6 +62,7 @@ export const loadedConversationKeys = new Set<number>();
 export const loadingConversationTasks = new Map<number, Promise<void>>();
 export const selectedModelCache = new Map<number, string>();
 /** Parallel cache: tracks which provider label the selected model belongs to. */
+export const selectedModelRouteCache = new Map<number, string>();
 export const selectedModelProviderCache = new Map<number, string>();
 
 export const documentTextCache = new Map<number, DocumentTextContext>();

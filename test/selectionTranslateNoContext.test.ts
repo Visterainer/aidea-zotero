@@ -142,6 +142,10 @@ describe("selection translation without document context", function () {
   });
 
   afterEach(function () {
+    (globalThis as any).Zotero.Prefs.set(
+      "extensions.zotero.aidea.selectionTranslate.allowDocument",
+      false,
+    );
     pdfTextCache.clear();
     const zotero = (globalThis as Record<string, unknown>).Zotero as Record<
       string,
@@ -160,6 +164,169 @@ describe("selection translation without document context", function () {
     (globalThis as Record<string, unknown>).Zotero = originalZotero;
     (globalThis as Record<string, unknown>).ztoolkit = originalZtoolkit;
     globalThis.fetch = originalFetch;
+  });
+
+  function grantDocumentContext() {
+    const { stamp } = selectionTranslate.getSelectionDocumentTarget();
+    assert.isNotEmpty(stamp);
+    const prefs = (globalThis as any).Zotero.Prefs;
+    prefs.set(
+      "extensions.zotero.aidea.selectionTranslate.documentRoute",
+      stamp,
+    );
+    prefs.set("extensions.zotero.aidea.selectionTranslate.allowDocument", true);
+  }
+
+  it("does not transmit the PDF on open without consent or in manual mode", async function () {
+    const item = makeAttachment(816, PDF_CONTENT_TYPE);
+    const z = (globalThis as any).Zotero;
+    let calls = 0;
+    z.PDFWorker = {
+      getFullText: async () => ({ text: "Confidential ".repeat(500) }),
+    };
+    globalThis.fetch = async () => {
+      calls++;
+      throw new Error("unexpected request");
+    };
+    const prefs = "extensions.zotero.aidea.selectionTranslate.";
+    try {
+      for (const [auto, consent] of [
+        [true, false],
+        [false, true],
+      ]) {
+        if (consent) grantDocumentContext();
+        z.Prefs.set(prefs + "auto", auto);
+        z.Prefs.set(prefs + "allowDocument", consent);
+        assert.isFalse(
+          await selectionTranslate.warmSelectionTranslateColdStartForReader({
+            item,
+          }),
+        );
+      }
+      assert.equal(calls, 0);
+    } finally {
+      z.Prefs.set(prefs + "auto", true);
+      z.Prefs.set(prefs + "allowDocument", false);
+    }
+  });
+
+  it("ignores a late summary after clearing, and never applies PDF consent to a changed endpoint", async function () {
+    const z = (globalThis as any).Zotero;
+    const { clearSelectionTranslateColdStartCache } =
+      await import("../src/utils/selectionTranslateCacheStore");
+    const item = makeAttachment(823, PDF_CONTENT_TYPE);
+    const operations: string[] = [];
+    z.Items = { get: () => null };
+    z.DB = {
+      queryAsync: async (sql: string) => {
+        if (/INSERT|DELETE|UPDATE/.test(sql))
+          operations.push(sql.trim().split(" ")[0]);
+        return [];
+      },
+      executeTransaction: async (fn: () => unknown) => fn(),
+    };
+    z.PDFWorker = {
+      getFullText: async () => ({ text: "Manuscript ".repeat(500) }),
+    };
+    let resume!: () => void,
+      started!: () => void,
+      calls = 0;
+    const wait = new Promise<void>((done) => (resume = done)),
+      sent = new Promise<void>((done) => (started = done));
+    globalThis.fetch = async () => {
+      calls++;
+      started();
+      await wait;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "ok" } }] }),
+        { status: 200 },
+      );
+    };
+    const apiKey = "extensions.zotero.aidea.apiBase";
+    const old = z.Prefs.get(apiKey);
+    grantDocumentContext();
+    try {
+      const task = selectionTranslate.warmSelectionTranslateColdStartForReader({
+        item,
+      });
+      await sent;
+      await clearSelectionTranslateColdStartCache();
+      resume();
+      assert.isFalse(await task);
+      assert.deepEqual(operations, ["DELETE"]);
+      z.Prefs.set(apiKey, "https://different.invalid/v1");
+      assert.isFalse(selectionTranslate.allowSelectionDocumentContext());
+      assert.isFalse(
+        await selectionTranslate.warmSelectionTranslateColdStartForReader({
+          item,
+        }),
+      );
+      assert.equal(calls, 1);
+    } finally {
+      resume();
+      z.Prefs.set(apiKey, old);
+    }
+  });
+
+  it("rejects a partial selection without a terminal marker", async function () {
+    globalThis.fetch = async () =>
+      new Response(
+        'data: {"choices":[{"delta":{"content":"unfinished"}}]}\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    let error = "";
+    try {
+      await selectionTranslate.translateSelectedTextForReader({
+        item: makeAttachment(820, PDF_CONTENT_TYPE),
+        selectedText: "this sentence",
+      });
+    } catch (err) {
+      error = String(err);
+    }
+    assert.include(error, "Incomplete translation");
+  });
+
+  it("keeps long selections complete across stream boundaries", async function () {
+    const item = makeAttachment(817, PDF_CONTENT_TYPE);
+    const selection =
+      "X".repeat(1599) + "🎄" + "paragraph\n".repeat(1600) + "TAIL";
+    assert.equal(
+      selectionTranslate.splitTranslationSelection(selection).join(""),
+      selection,
+    );
+    const requests: string[] = [];
+    globalThis.fetch = async (_, init) => {
+      const payload = JSON.parse(String(init?.body));
+      requests.push(payload.messages.at(-1).content);
+      return buildOpenAICompatSseResponse("ok");
+    };
+    const result = await selectionTranslate.translateSelectedTextForReader({
+      item,
+      selectedText: selection,
+    });
+    assert.include(requests.at(-1), "TAIL");
+    assert.equal(result.translation.split("\n\n").length, requests.length);
+  });
+
+  it("invalidates a summary when middle text or revision changes", function () {
+    const context = {
+      ...makeEmptyContext("Demo"),
+      fullLength: 14,
+      chunks: ["aaa", "internal", "aaa"],
+      sourceRevision: "v1",
+    };
+    const key = (ctx: typeof context) =>
+      selectionTranslate.getSelectionTranslateContextFingerprint(
+        80,
+        ctx,
+        "Demo",
+        "",
+      );
+    assert.notEqual(
+      key(context),
+      key({ ...context, chunks: ["aaa", "external", "aaa"] }),
+    );
+    assert.notEqual(key(context), key({ ...context, sourceRevision: "v2" }));
   });
 
   it("requests Persian for PDF selections without changing the interface language", async function () {
@@ -194,6 +361,7 @@ describe("selection translation without document context", function () {
   });
 
   it("falls back to selected-text-only translation after every cold-start size tier fails", async function () {
+    grantDocumentContext();
     clearSelectionTranslateColdStartFallbackState();
     const item = makeAttachment(75, PDF_CONTENT_TYPE);
     const zotero = (globalThis as Record<string, unknown>).Zotero as Record<
@@ -274,6 +442,7 @@ describe("selection translation without document context", function () {
   });
 
   it("uses bounded selection-anchored EPUB context without a cold-start request", async function () {
+    grantDocumentContext();
     const item = makeAttachment(73, EPUB_CONTENT_TYPE);
     const paragraphs = Array.from({ length: 12 }, (_, index) => {
       const prefix =
@@ -335,6 +504,7 @@ describe("selection translation without document context", function () {
   });
 
   it("does not warm an EPUB when its reader opens", async function () {
+    grantDocumentContext();
     const item = makeAttachment(74, EPUB_CONTENT_TYPE);
     let extractionCount = 0;
     const zotero = (globalThis as Record<string, unknown>).Zotero as Record<

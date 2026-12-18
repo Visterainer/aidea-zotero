@@ -1,3 +1,4 @@
+import { prepareChatAttachments } from "./attachmentContext";
 import type { MentionSnapshot } from "./mentionSources";
 import { fnv1aHex as mentionHash } from "../../utils/hash";
 import {
@@ -8,6 +9,7 @@ import { webUrlKey } from "../webAccess/urlSafety";
 import { isGlobalChatKey } from "../../utils/chatTransfer";
 import { fileEvidence } from "./fileEvidence";
 import {
+  clearConversationDraft,
   clearAllComposeDrafts,
   getComposeHistoryGeneration,
 } from "./setupHandlers/controllers/composeDraftController";
@@ -58,12 +60,12 @@ import {
 } from "./streamingUpdate";
 import {
   appendMessageNode,
-  clearConversation as clearStoredConversation,
   createSiblingBranch,
   loadConversationPath,
   loadConversationTree,
   withChatHistoryRequest,
   historyClearInProgressMessage,
+  onConversationRemoved,
   onChatHistoryCleared,
   setActiveChild as setStoredActiveChild,
   updateMessageNode,
@@ -78,13 +80,8 @@ import {
 } from "../../utils/llmClient";
 import {
   PERSISTED_HISTORY_LIMIT,
-  MAX_HISTORY_MESSAGES,
-  AUTO_SCROLL_BOTTOM_THRESHOLD,
   MAX_SELECTED_IMAGES,
   MAX_SELECTED_PAPER_CONTEXTS,
-  ACTIVE_PAPER_MULTI_CONTEXT_MAX_CHUNKS,
-  ACTIVE_PAPER_MULTI_CONTEXT_MAX_LENGTH,
-  CONTEXT_COMPACTION_THRESHOLD,
   RECENT_TURNS_PROTECTED,
 } from "./constants";
 import type {
@@ -93,13 +90,11 @@ import type {
   ChatAttachment,
   SelectedTextSource,
   PaperContextRef,
-  SelectedTextContext,
 } from "./types";
 import {
   chatHistory,
   loadedConversationKeys,
   loadingConversationTasks,
-  selectedModelCache,
   beginPanelRequest,
   isPanelRequestCancelled,
   getPanelAbortController,
@@ -109,16 +104,12 @@ import {
   nextRequestId,
   setResponseMenuTarget,
   setPromptMenuTarget,
-  pdfTextCache,
   conversationContextPool,
   activeGlobalConversationByLibrary,
   activePaperConversationByItem,
   ConversationContextPoolEntry,
-  resetBaseDocumentState,
   selectedFileAttachmentCache,
   selectedPaperContextCache,
-  selectedImageCache,
-  selectedTextCache,
 } from "./state";
 import {
   sanitizeText,
@@ -132,11 +123,8 @@ import {
 } from "./textUtils";
 import {
   getConversationKey,
-  isScrollUpdateSuspended,
   withScrollGuard,
-  persistChatScrollSnapshot,
   persistChatScrollSnapshotByKey,
-  applyChatScrollPolicy,
   scheduleFollowBottomStabilization,
   applyChatScrollSnapshot,
   buildChatScrollSnapshot,
@@ -154,25 +142,18 @@ import {
 import { positionMenuAtPointer } from "./menuPositioning";
 import {
   getSelectedProfileForItem,
+  getModelChoices,
   getApiProfiles,
   getPrimaryConnectionMode,
   getStringPref,
   loadPersistedFileAttachmentIds,
 } from "./prefHelpers";
 import {
-  buildReaderDocumentContext,
-  ensureDocumentContext,
   getReaderDocumentKind,
-  isDocumentContextQueryDependent,
   resolveReaderDocument,
 } from "./documentContext";
-import {
-  buildSupplementalPaperContext,
-  buildSinglePaperContext,
-} from "./paperContext";
 import { formatPaperCitationLabel } from "./paperAttribution";
 import { resolveContextSourceItem } from "./contextResolution";
-import { buildChatHistoryNotePayload } from "./notes";
 import {
   extractManagedBlobHash,
   writeGeneratedImageFileToDirectory,
@@ -792,13 +773,17 @@ function overlayLocalAssistant(
   });
 }
 
+const historyLoadFailures = new Set<number>();
 export async function ensureConversationLoaded(
   item: Zotero.Item,
+  conversationKey = getConversationKey(item),
 ): Promise<void> {
-  const conversationKey = getConversationKey(item);
-
   if (loadedConversationKeys.has(conversationKey)) return;
-  if (chatHistory.has(conversationKey)) {
+  if (
+    chatHistory.has(conversationKey) &&
+    !historyLoadFailures.has(conversationKey) &&
+    !loadingConversationTasks.has(conversationKey)
+  ) {
     loadedConversationKeys.add(conversationKey);
     return;
   }
@@ -809,14 +794,14 @@ export async function ensureConversationLoaded(
     return;
   }
 
-  const generation = getComposeHistoryGeneration();
+  const generation = getComposeHistoryGeneration(conversationKey);
   const task = (async () => {
     try {
       const storedMessages = await loadConversationPath(
         conversationKey,
         PERSISTED_HISTORY_LIMIT,
       );
-      if (generation !== getComposeHistoryGeneration()) return;
+      if (generation !== getComposeHistoryGeneration(conversationKey)) return;
       chatHistory.set(
         conversationKey,
         storedMessages.map((message) =>
@@ -850,33 +835,23 @@ export async function ensureConversationLoaded(
         );
       }
 
-      // Phase 5: Restore file attachments from the last user message.
-      restoreFileAttachmentsFromMessages(
-        item.id,
-        conversationKey,
-        storedMessages,
-      );
-      // Phase 6: Restore paper context chips from the last user message.
+      restoreFileAttachmentsFromMessages(conversationKey, storedMessages);
       restorePaperContextsFromMessages(
         item.id,
         conversationKey,
         storedMessages,
       );
-      // Phase 7: Restore screenshots from the last user message.
-      restoreScreenshotsFromMessages(item.id, storedMessages);
-      // Phase 8: Restore selected text contexts from the last user message.
-      restoreSelectedTextsFromMessages(conversationKey, storedMessages);
+      // One-shot selections and screenshots belong only to explicit drafts.
+      historyLoadFailures.delete(conversationKey);
+      loadedConversationKeys.add(conversationKey);
     } catch (err) {
       ztoolkit.log("LLM: Failed to load chat history", err);
-      if (
-        generation === getComposeHistoryGeneration() &&
-        !chatHistory.has(conversationKey)
-      ) {
-        chatHistory.set(conversationKey, []);
+      if (generation === getComposeHistoryGeneration(conversationKey)) {
+        historyLoadFailures.add(conversationKey);
+        loadedConversationKeys.delete(conversationKey);
       }
     } finally {
-      if (generation === getComposeHistoryGeneration()) {
-        loadedConversationKeys.add(conversationKey);
+      if (generation === getComposeHistoryGeneration(conversationKey)) {
         loadingConversationTasks.delete(conversationKey);
       }
     }
@@ -888,15 +863,19 @@ export async function ensureConversationLoaded(
 
 export async function reloadActiveConversationPath(
   item: Zotero.Item,
-  options?: { forceContextRestore?: boolean; preserveLocalTurns?: boolean },
+  options?: {
+    forceContextRestore?: boolean;
+    preserveLocalTurns?: boolean;
+    key?: number;
+  },
 ): Promise<Message[]> {
-  const conversationKey = getConversationKey(item);
-  const generation = getComposeHistoryGeneration();
+  const conversationKey = options?.key ?? getConversationKey(item);
+  const generation = getComposeHistoryGeneration(conversationKey);
   const storedMessages = await loadConversationPath(
     conversationKey,
     PERSISTED_HISTORY_LIMIT,
   );
-  if (generation !== getComposeHistoryGeneration()) {
+  if (generation !== getComposeHistoryGeneration(conversationKey)) {
     return chatHistory.get(conversationKey) || [];
   }
   // Another request/window can add a memory-only turn while this read is in
@@ -934,6 +913,7 @@ function scheduleChatTitle(
   if (
     !response.messageId ||
     unsavedAssistantMessages.has(response) ||
+    response.contextRefs?.streamIssue ||
     !response.text.trim()
   )
     return;
@@ -969,6 +949,62 @@ function scheduleChatTitle(
     );
 }
 
+async function persistFinishedAnswer(
+  conversationKey: number,
+  message: Message,
+  id: number,
+) {
+  await updateMessageNode(conversationKey, id, {
+    role: "assistant",
+    text: message.text,
+    timestamp: message.timestamp,
+    modelName: message.modelName,
+    contextRefs: {
+      ...message.contextRefs,
+      citations: citedEvidence(message.text, message.contextRefs?.citations),
+    },
+  });
+  const updated = await Zotero.DB.valueQueryAsync(
+    "SELECT id FROM zotero_ai_chat_messages WHERE conversation_key=? AND id=?",
+    [conversationKey, id],
+  );
+  if (!updated) throw new Error("Message no longer exists / 消息已不存在");
+}
+export function answerNotSaved(message: Message) {
+  return unsavedAssistantMessages.has(message);
+}
+const savingAnswers = new WeakSet<Message>();
+export async function retryLocalAnswerSave(
+  key: number,
+  message: Message,
+): Promise<boolean> {
+  const id = message.messageId;
+  if (
+    !id ||
+    message.streaming ||
+    savingAnswers.has(message) ||
+    !answerNotSaved(message) ||
+    !chatHistory.get(key)?.includes(message)
+  )
+    return false;
+  return withChatHistoryRequest(
+    async () => {
+      savingAnswers.add(message);
+      try {
+        await persistFinishedAnswer(key, message, id);
+        unsavedAssistantMessages.delete(message);
+        return true;
+      } catch (err) {
+        ztoolkit.log("AIdea: local save failed", err);
+        return false;
+      } finally {
+        savingAnswers.delete(message);
+      }
+    },
+    () => false,
+  );
+}
+
 async function settleAssistantTurn(
   item: Zotero.Item,
   conversationKey: number,
@@ -983,20 +1019,12 @@ async function settleAssistantTurn(
   // Neither a failed parent insert nor a failed placeholder insert leaves a
   // row to update. The displayed turn is still valid for this session.
   if (!id) {
+    unsavedAssistantMessages.add(message);
     refresh();
     return;
   }
   try {
-    await updateMessageNode(conversationKey, id, {
-      role: "assistant",
-      text: message.text,
-      timestamp: message.timestamp,
-      modelName: message.modelName,
-      contextRefs: {
-        ...message.contextRefs,
-        citations: citedEvidence(message.text, message.contextRefs?.citations),
-      },
-    });
+    await persistFinishedAnswer(conversationKey, message, id);
   } catch (err) {
     // Do not let a local write error become a model error and overwrite a
     // successful (or partially cancelled) response with the exception text.
@@ -1005,14 +1033,12 @@ async function settleAssistantTurn(
   } finally {
     activeStreamingAssistantMessages.delete(id);
   }
-  if (
-    !unsavedAssistantMessages.has(message) &&
-    getConversationKey(item) === conversationKey
-  ) {
+  if (!unsavedAssistantMessages.has(message)) {
     try {
       await reloadActiveConversationPath(item, {
         forceContextRestore,
         preserveLocalTurns: true,
+        key: conversationKey,
       });
     } catch (err) {
       ztoolkit.log("LLM: Failed to reload settled conversation", err);
@@ -1027,10 +1053,13 @@ export async function switchConversationVariant(
   parentMessageId: number | null,
   childMessageId: number,
 ): Promise<void> {
-  const conversationKey = getConversationKey(item);
+  const conversationKey = getConversationKey(item, body);
   await setStoredActiveChild(conversationKey, parentMessageId, childMessageId);
   loadedConversationKeys.delete(conversationKey);
-  await reloadActiveConversationPath(item, { forceContextRestore: true });
+  await reloadActiveConversationPath(item, {
+    forceContextRestore: true,
+    key: conversationKey,
+  });
   refreshChat(body, item);
 }
 
@@ -1261,6 +1290,7 @@ function finishPanelRequestUI(
 }
 
 type PanelChatRequest = {
+  conversationKey: number;
   ui: PanelRequestUI;
   thisRequestId: number;
   requestAbortController: AbortController;
@@ -1280,6 +1310,7 @@ function panelChatRequest<Args extends unknown[], Result>(
   ) => Promise<Result>,
 ) {
   return (body: Element, item: Zotero.Item, ...args: Args): Promise<Result> => {
+    const key = getConversationKey(item, body);
     const ui = getPanelRequestUI(body);
     const blocked = (reason: string) => {
       if (ui.status) setStatus(ui.status, reason, "ready");
@@ -1290,7 +1321,6 @@ function panelChatRequest<Args extends unknown[], Result>(
         const i18n = getPanelI18n();
         if (isPanelGenerating(body))
           return blocked(i18n.waitForCurrentResponse);
-        const key = getConversationKey(item);
         const thisRequestId = nextRequestId();
         beginPanelRequest(body, thisRequestId);
         let assistant: Message | undefined;
@@ -1303,6 +1333,7 @@ function panelChatRequest<Args extends unknown[], Result>(
           setRequestUIBusy(body, ui, key, i18n[busyStatus]);
           return await run(
             {
+              conversationKey: key,
               ui,
               thisRequestId,
               requestAbortController,
@@ -1346,6 +1377,7 @@ function createPanelUpdateHelpers(
   ) => void;
 } {
   const refreshChatSafely = (sentUserId?: number) => {
+    if (getConversationKey(item, body) !== conversationKey) return;
     withScrollGuard(ui.chatBox, conversationKey, () => {
       refreshChat(body, item);
     });
@@ -1363,7 +1395,8 @@ function createPanelUpdateHelpers(
     text: string,
     kind: Parameters<typeof setStatus>[2],
   ) => {
-    if (!ui.status) return;
+    if (!ui.status || getConversationKey(item, body) !== conversationKey)
+      return;
     withScrollGuard(ui.chatBox, conversationKey, () => {
       setStatus(ui.status as HTMLElement, text, kind);
     });
@@ -1379,16 +1412,6 @@ type EffectiveRequestConfig = {
   reasoningEffort?: string;
 };
 
-function shouldRewriteApiBaseForDetectedProvider(apiBase: string): boolean {
-  const normalized = apiBase.trim();
-  // Only auto-detect when apiBase is truly empty.
-  // An existing oauth:// marker was already resolved with provider
-  // disambiguation by resolveModelCredentials; overwriting it here with
-  // detectProviderForModel (which picks the first match) would break
-  // same-name models across different providers.
-  return !normalized;
-}
-
 export function resolveEffectiveRequestConfig(params: {
   item: Zotero.Item;
   model?: string;
@@ -1398,6 +1421,12 @@ export function resolveEffectiveRequestConfig(params: {
 }): EffectiveRequestConfig {
   const primaryConnectionMode = getPrimaryConnectionMode();
   const fallbackProfile = getSelectedProfileForItem(params.item.id);
+  if (
+    fallbackProfile.unavailable &&
+    !params.apiBase?.trim() &&
+    !(params.model && params.apiBase === "")
+  )
+    throw new Error(getPanelI18n().modelSelectHint);
   const primaryProfile = getApiProfiles().primary;
   const modelFallback =
     primaryConnectionMode === "custom"
@@ -1412,9 +1441,9 @@ export function resolveEffectiveRequestConfig(params: {
   let apiBase = (params.apiBase ?? fallbackProfile.apiBase ?? "").trim();
   const apiKey = (
     params.apiKey ??
-    fallbackProfile.apiKey ??
-    primaryProfile.apiKey ??
-    ""
+    (params.apiBase && params.apiBase !== fallbackProfile.apiBase
+      ? ""
+      : (fallbackProfile.apiKey ?? ""))
   ).trim();
 
   if (primaryConnectionMode === "custom") {
@@ -1428,7 +1457,8 @@ export function resolveEffectiveRequestConfig(params: {
     }
   }
 
-  if (model && shouldRewriteApiBaseForDetectedProvider(apiBase)) {
+  // Never infer over an explicit custom URL or OAuth marker.
+  if (model && !apiBase) {
     const detectedProvider = detectProviderForModel(model);
     if (detectedProvider) {
       const correctMarker = `oauth://${detectedProvider}`;
@@ -1457,27 +1487,13 @@ export function resolveEffectiveRequestConfig(params: {
  * Detect which OAuth provider owns a model by checking the oauthModelListCache.
  */
 function detectProviderForModel(modelName: string): string | null {
-  try {
-    const cacheRaw = getStringPref("oauthModelListCache").trim();
-    if (!cacheRaw) return null;
-    const cache = JSON.parse(cacheRaw) as Record<string, Array<{ id: string }>>;
-    const normalized = modelName.trim().toLowerCase();
-    for (const [providerKey, models] of Object.entries(cache)) {
-      if (!Array.isArray(models)) continue;
-      for (const m of models) {
-        if (
-          String(m.id || "")
-            .trim()
-            .toLowerCase() === normalized
-        ) {
-          return providerKey;
-        }
-      }
-    }
-  } catch {
-    // ignore parse errors
-  }
-  return null;
+  const { choices } = getModelChoices();
+  const matches = choices.filter(
+    (c) => c.model.toLowerCase() === modelName.trim().toLowerCase(),
+  );
+  if (matches.length !== 1 || matches[0].apiBase)
+    throw new Error(getPanelI18n().modelSelectHint);
+  return matches[0].providerId || null;
 }
 
 export async function prepareChatRequest(params: {
@@ -1952,6 +1968,14 @@ async function streamChatWithWebFallback(params: {
         maxTokens: params.maxTokens,
         reasoningEffort: params.reasoningEffort,
         webSearch,
+        onStreamIssue: (issue) => {
+          params.assistantMessage.contextRefs = {
+            ...params.assistantMessage.contextRefs,
+            ...(issue === "upload"
+              ? { attachmentFallback: true }
+              : { streamIssue: issue }),
+          };
+        },
         onWebSearchStatus: () => {
           params.setStatusSafely(i18n.webSearching, "ready");
         },
@@ -1967,6 +1991,7 @@ async function streamChatWithWebFallback(params: {
     answer = await runStream(params.combinedContext, params.useNativeWebSearch);
   } catch (err) {
     if (
+      params.assistantMessage.text ||
       !params.useNativeWebSearch ||
       !isNativeWebSearchUnsupportedError(err) ||
       params.signal?.aborted
@@ -2168,12 +2193,11 @@ function restoreContextPoolFromStoredMessages(
  * valid attachments from the last user message are restored.
  */
 function restoreFileAttachmentsFromMessages(
-  itemId: number,
   conversationKey: number,
   storedMessages: StoredChatMessage[],
 ): void {
   // Don't overwrite if cache already has entries for this item.
-  if (selectedFileAttachmentCache.has(itemId)) return;
+  if (selectedFileAttachmentCache.has(conversationKey)) return;
 
   // Check for a persisted file-attachment ID list (set when user adds/removes).
   const persistedIds = loadPersistedFileAttachmentIds(conversationKey);
@@ -2216,9 +2240,9 @@ function restoreFileAttachmentsFromMessages(
       }));
 
     if (validAttachments.length) {
-      selectedFileAttachmentCache.set(itemId, validAttachments);
+      selectedFileAttachmentCache.set(conversationKey, validAttachments);
       ztoolkit.log(
-        `LLM: Restored ${validAttachments.length} file attachment(s) for item ${itemId}` +
+        `LLM: Restored ${validAttachments.length} file attachment(s) for conversation ${conversationKey}` +
           (persistedIdSet
             ? ` (filtered by ${persistedIds!.length} persisted IDs)`
             : " (from message)"),
@@ -2242,7 +2266,7 @@ function restorePaperContextsFromMessages(
   storedMessages: StoredChatMessage[],
 ): void {
   // Don't overwrite if cache already has entries for this item.
-  if (selectedPaperContextCache.has(itemId)) return;
+  if (selectedPaperContextCache.has(conversationKey)) return;
 
   // Find the base PDF item ID from the context pool (if restored).
   const pool = conversationContextPool.get(conversationKey);
@@ -2266,85 +2290,11 @@ function restorePaperContextsFromMessages(
         : paperContexts;
 
     if (supplementalOnly.length) {
-      selectedPaperContextCache.set(itemId, supplementalOnly);
+      selectedPaperContextCache.set(conversationKey, supplementalOnly);
       ztoolkit.log(
         `LLM: Restored ${supplementalOnly.length} paper context(s) for item ${itemId} from DB`,
       );
     }
-    break; // Only check the last user message
-  }
-}
-
-/**
- * Restore screenshot images from the last user message into selectedImageCache
- * so the compose area shows previously attached screenshots after reopening.
- */
-function restoreScreenshotsFromMessages(
-  itemId: number,
-  storedMessages: StoredChatMessage[],
-): void {
-  // Don't overwrite if cache already has entries for this item.
-  if (selectedImageCache.has(itemId)) return;
-
-  // Walk backwards to find the last user message with screenshots.
-  for (let i = storedMessages.length - 1; i >= 0; i--) {
-    const msg = storedMessages[i];
-    if (msg.role !== "user") continue;
-    const screenshots = Array.isArray(msg.screenshotImages)
-      ? msg.screenshotImages.filter((entry) => Boolean(entry))
-      : [];
-    if (!screenshots.length) continue;
-
-    selectedImageCache.set(itemId, screenshots);
-    ztoolkit.log(
-      `LLM: Restored ${screenshots.length} screenshot(s) for item ${itemId} from DB`,
-    );
-    break; // Only check the last user message
-  }
-}
-
-/**
- * Restore selected text contexts from the last user message in stored conversation.
- * Mirrors the pattern used by restoreScreenshotsFromMessages and restoreFileAttachmentsFromMessages.
- */
-function restoreSelectedTextsFromMessages(
-  conversationKey: number,
-  storedMessages: StoredChatMessage[],
-): void {
-  // Don't overwrite if cache already has entries for this conversation.
-  if (selectedTextCache.has(conversationKey)) return;
-
-  // Walk backwards to find the last user message with selected texts.
-  for (let i = storedMessages.length - 1; i >= 0; i--) {
-    const msg = storedMessages[i];
-    if (msg.role !== "user") continue;
-
-    const texts = Array.isArray(msg.selectedTexts)
-      ? msg.selectedTexts.filter((t) => Boolean(t))
-      : [];
-    if (!texts.length) continue;
-
-    // Normalize sources and paper contexts
-    const sources = normalizeSelectedTextSources(
-      msg.selectedTextSources,
-      texts.length,
-    );
-    const paperContexts = normalizeSelectedTextPaperContextEntries(
-      msg.selectedTextPaperContexts,
-      texts.length,
-    );
-
-    // Build SelectedTextContext array
-    const contexts: SelectedTextContext[] = texts.map((text, idx) => ({
-      text,
-      source: sources[idx],
-      paperContext: paperContexts[idx],
-    }));
-
-    selectedTextCache.set(conversationKey, contexts);
-    ztoolkit.log(
-      `LLM: Restored ${contexts.length} selected text(s) for conversation ${conversationKey} from DB`,
-    );
     break; // Only check the last user message
   }
 }
@@ -2356,21 +2306,6 @@ function restoreSelectedTextsFromMessages(
 /** A per-conversation cache for Zone B summaries. */
 export const zoneBSummaryCache = new Map<number, string>();
 const summaryCheckpointCache = new Map<number, SummaryCheckpoint>();
-
-/**
- * Estimate character length of history messages for threshold checks.
- */
-function estimateHistoryLength(messages: Message[]): number {
-  let total = 0;
-  for (const msg of messages) {
-    total += stripGeneratedImageMarkdown(msg.text).length;
-    if (msg.selectedText) total += msg.selectedText.length;
-    if (Array.isArray(msg.selectedTexts)) {
-      for (const t of msg.selectedTexts) total += (t || "").length;
-    }
-  }
-  return total;
-}
 
 /**
  * Split history into Zone B (old, to compress) and Zone C (recent, protected).
@@ -2546,16 +2481,10 @@ async function autoCaptureRequestMemories(params: {
   item: Zotero.Item;
   conversationKey: number;
   userMessageText?: string;
-  selectedTexts?: string[];
 }): Promise<void> {
   const libraryID = resolveMemoryLibraryID(params.item);
   if (!libraryID) return;
-  const candidates = [
-    params.userMessageText || "",
-    ...(Array.isArray(params.selectedTexts) ? params.selectedTexts : []),
-  ]
-    .map((entry) => sanitizeText(entry || "").trim())
-    .filter(Boolean);
+  const candidates = [params.userMessageText?.trim() || ""].filter(Boolean);
   if (!candidates.length) return;
   try {
     await autoCaptureUserMemories({
@@ -2567,18 +2496,6 @@ async function autoCaptureRequestMemories(params: {
   } catch (err) {
     ztoolkit.log("LLM: Memory auto-capture failed", err);
   }
-}
-
-function createQueuedRefresh(refresh: () => void): () => void {
-  let refreshQueued = false;
-  return () => {
-    if (refreshQueued) return;
-    refreshQueued = true;
-    setTimeout(() => {
-      refreshQueued = false;
-      refresh();
-    }, 50);
-  };
 }
 
 export type LatestRetryPair = {
@@ -2715,6 +2632,7 @@ function reconstructRetryPayload(userMessage: Message): {
       mimeType: attachment.mimeType,
       storedPath: attachment.storedPath.trim(),
       contentHash: attachment.contentHash,
+      hasExcerpt: Boolean(attachment.textContent?.trim()),
     });
   }
   return {
@@ -2787,6 +2705,7 @@ function normalizeModelFileAttachments(
         attachment.storedPath.trim(),
     )
     .map((attachment) => ({
+      hasExcerpt: Boolean(attachment.textContent?.trim()),
       name: attachment.name.trim(),
       mimeType:
         typeof attachment.mimeType === "string" && attachment.mimeType.trim()
@@ -2818,6 +2737,7 @@ export const editUserMessageAndRetry = panelChatRequest(
 
 async function runEditUserMessageAndRetry(
   {
+    conversationKey,
     ui,
     thisRequestId,
     requestAbortController,
@@ -2833,13 +2753,26 @@ async function runEditUserMessageAndRetry(
   advanced?: AdvancedModelParams,
   mentions?: MentionSnapshot[],
   citationMode?: Promise<boolean>,
+  edit?: Pick<
+    Message,
+    | "selectedText"
+    | "selectedTexts"
+    | "selectedTextSources"
+    | "selectedTextPaperContexts"
+    | "screenshotImages"
+    | "paperContexts"
+    | "attachments"
+  >,
 ): Promise<EditLatestTurnResult> {
   const citationsEnabled = await (citationMode ??
-    getConversationCitationsEnabled(getConversationKey(item)));
+    getConversationCitationsEnabled(conversationKey));
   const i18n = getPanelI18n();
 
-  await ensureConversationLoaded(item);
-  const conversationKey = getConversationKey(item);
+  await ensureConversationLoaded(item, conversationKey);
+  if (!loadedConversationKeys.has(conversationKey)) {
+    refreshChat(body, item);
+    return "stale";
+  }
   const history = chatHistory.get(conversationKey) || [];
   const sourceUserIndex = history.findIndex(
     (entry) => entry.role === "user" && entry.messageId === messageId,
@@ -2851,9 +2784,14 @@ async function runEditUserMessageAndRetry(
   const nextDisplayQuestion = sanitizeText(displayQuestion || "");
   const nextUserMessage: Message = {
     ...sourceUser,
-    contextRefs: mentions
-      ? { ...sourceUser.contextRefs, mentions }
-      : sourceUser.contextRefs,
+    ...edit,
+    // In the composer, an absent chip means it was deliberately removed.
+    // A text-only historical branch edit still keeps its original snapshot.
+    contextRefs: edit
+      ? { ...buildContextRefsSnapshot(conversationKey), mentions }
+      : mentions
+        ? { ...sourceUser.contextRefs, mentions }
+        : sourceUser.contextRefs,
     messageId: undefined,
     activeChildMessageId: undefined,
     siblingIndex: undefined,
@@ -2864,13 +2802,21 @@ async function runEditUserMessageAndRetry(
     selectedTextExpanded: false,
     selectedTextExpandedIndex: -1,
     screenshotExpanded: false,
-    screenshotActiveIndex: sourceUser.screenshotImages?.length ? 0 : undefined,
+    screenshotActiveIndex: (edit || sourceUser).screenshotImages?.length
+      ? 0
+      : undefined,
     paperContextsExpanded: false,
     attachmentsExpanded: false,
     attachmentActiveIndex: undefined,
   };
   const { question, screenshotImages, fileAttachments, paperContexts } =
-    reconstructRetryPayload(nextUserMessage);
+    reconstructRetryPayload({
+      ...nextUserMessage,
+      attachments: await prepareChatAttachments(
+        nextUserMessage.attachments || [],
+        apiBase,
+      ),
+    });
   if (!question.trim()) return "missing";
 
   let effectiveRequestConfig: EffectiveRequestConfig;
@@ -2890,7 +2836,7 @@ async function runEditUserMessageAndRetry(
 
   restoreContextPoolFromStoredMessages(
     conversationKey,
-    [toStoredMessageFromPanelMessage(sourceUser)],
+    [toStoredMessageFromPanelMessage(nextUserMessage)],
     { force: true },
   );
 
@@ -2940,7 +2886,10 @@ async function runEditUserMessageAndRetry(
   trackAssistant(assistantMessage);
 
   await persistOrNull(() =>
-    reloadActiveConversationPath(item, { forceContextRestore: true }),
+    reloadActiveConversationPath(item, {
+      forceContextRestore: true,
+      key: conversationKey,
+    }),
   );
   refreshChatSafely(nextUserId);
 
@@ -3092,13 +3041,6 @@ async function runEditUserMessageAndRetry(
     assistantMessage.timestamp = Date.now();
     assistantMessage.modelName = effectiveRequestConfig.model;
     await settle();
-    scheduleChatTitle(
-      body,
-      conversationKey,
-      historyForLLM.find((m) => m.role === "user") || nextUserMessage,
-      assistantMessage,
-      effectiveRequestConfig,
-    );
     await persistOrNull(() => syncConversationAttachmentRefs(conversationKey));
 
     setStatusSafely(i18n.statusReady, "ready");
@@ -3106,8 +3048,14 @@ async function runEditUserMessageAndRetry(
       item,
       conversationKey,
       userMessageText: nextUserMessage.text,
-      selectedTexts: getMessageSelectedTexts(nextUserMessage),
     });
+    scheduleChatTitle(
+      body,
+      conversationKey,
+      historyForLLM.find((m) => m.role === "user") || nextUserMessage,
+      assistantMessage,
+      effectiveRequestConfig,
+    );
     return "ok";
   } catch (err) {
     const isCancelled =
@@ -3115,6 +3063,11 @@ async function runEditUserMessageAndRetry(
       Boolean(getPanelAbortController(body)?.signal.aborted) ||
       (err as { name?: string }).name === "AbortError";
     if (isCancelled) {
+      if (assistantMessage.text)
+        assistantMessage.contextRefs = {
+          ...assistantMessage.contextRefs,
+          streamIssue: "cancelled",
+        };
       if (!assistantMessage.text)
         assistantMessage.text = `*(${i18n.cancelled})*`;
       await settle();
@@ -3126,7 +3079,13 @@ async function runEditUserMessageAndRetry(
       errMsg,
       screenshotImages.length,
     );
-    assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
+    if (assistantMessage.text.trim()) {
+      assistantMessage.contextRefs = {
+        ...assistantMessage.contextRefs,
+        streamIssue: "interrupted",
+      };
+    } else
+      assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
     await settle();
     setStatusSafely(
       i18n.operationFailed(`${errMsg}${retryHint}`.slice(0, 40)),
@@ -3147,12 +3106,12 @@ async function runEditLatestUserMessageAndRetry(
   body: Element,
   item: Zotero.Item,
   displayQuestion: string,
-  _selectedTexts?: string[],
-  _selectedTextSources?: SelectedTextSource[],
-  _selectedTextPaperContexts?: (PaperContextRef | undefined)[],
-  _screenshotImages?: string[],
-  _paperContexts?: PaperContextRef[],
-  _attachments?: ChatAttachment[],
+  selectedTexts?: string[],
+  selectedTextSources?: SelectedTextSource[],
+  selectedTextPaperContexts?: (PaperContextRef | undefined)[],
+  screenshotImages?: string[],
+  paperContexts?: PaperContextRef[],
+  attachments?: ChatAttachment[],
   expected?: EditLatestTurnMarker,
   model?: string,
   apiBase?: string,
@@ -3161,11 +3120,15 @@ async function runEditLatestUserMessageAndRetry(
   mentions?: MentionSnapshot[],
   citationMode?: Promise<boolean>,
 ): Promise<EditLatestTurnResult> {
+  const { conversationKey } = request;
   const [enabled] = await Promise.all([
-    citationMode ?? getConversationCitationsEnabled(getConversationKey(item)),
-    ensureConversationLoaded(item),
+    citationMode ?? getConversationCitationsEnabled(conversationKey),
+    ensureConversationLoaded(item, conversationKey),
   ]);
-  const conversationKey = getConversationKey(item);
+  if (!loadedConversationKeys.has(conversationKey)) {
+    refreshChat(body, item);
+    return "stale";
+  }
   const history = chatHistory.get(conversationKey) || [];
   const retryPair = findLatestRetryPair(history);
   if (!retryPair?.userMessage.messageId) return "missing";
@@ -3190,6 +3153,15 @@ async function runEditLatestUserMessageAndRetry(
     advanced,
     mentions,
     Promise.resolve(enabled),
+    {
+      selectedText: selectedTexts?.[0],
+      selectedTexts,
+      selectedTextSources,
+      selectedTextPaperContexts,
+      screenshotImages,
+      paperContexts,
+      attachments,
+    },
   );
 }
 
@@ -3201,6 +3173,7 @@ export const retryLatestAssistantResponse = panelChatRequest(
 
 async function runRetryLatestAssistantResponse(
   {
+    conversationKey,
     ui,
     thisRequestId,
     requestAbortController,
@@ -3213,13 +3186,15 @@ async function runRetryLatestAssistantResponse(
   apiKey?: string,
   advanced?: AdvancedModelParams,
 ) {
-  const citationsEnabled = await getConversationCitationsEnabled(
-    getConversationKey(item),
-  );
+  const citationsEnabled =
+    await getConversationCitationsEnabled(conversationKey);
   const i18n = getPanelI18n();
 
-  await ensureConversationLoaded(item);
-  const conversationKey = getConversationKey(item);
+  await ensureConversationLoaded(item, conversationKey);
+  if (!loadedConversationKeys.has(conversationKey)) {
+    refreshChat(body, item);
+    return;
+  }
   const history = chatHistory.get(conversationKey) || [];
   const retryPair = findLatestRetryPair(history);
   if (!retryPair) {
@@ -3242,7 +3217,13 @@ async function runRetryLatestAssistantResponse(
   const generatedImageContext =
     collectRecentGeneratedImageDataUrls(historyForLLM);
   const { question, screenshotImages, fileAttachments, paperContexts } =
-    reconstructRetryPayload(retryPair.userMessage);
+    reconstructRetryPayload({
+      ...retryPair.userMessage,
+      attachments: await prepareChatAttachments(
+        retryPair.userMessage.attachments || [],
+        apiBase,
+      ),
+    });
   if (!question.trim()) {
     setStatusSafely(i18n.nothingToRetryLatestTurn, "error");
     return;
@@ -3291,7 +3272,10 @@ async function runRetryLatestAssistantResponse(
   assistantMessage.parentMessageId = retryPair.userMessage.messageId;
   trackAssistant(assistantMessage);
   await persistOrNull(() =>
-    reloadActiveConversationPath(item, { forceContextRestore: true }),
+    reloadActiveConversationPath(item, {
+      forceContextRestore: true,
+      key: conversationKey,
+    }),
   );
   refreshChatSafely();
   let streamedAnswer = "";
@@ -3440,6 +3424,13 @@ async function runRetryLatestAssistantResponse(
     assistantMessage.timestamp = Date.now();
     assistantMessage.modelName = effectiveRequestConfig.model;
     await settle();
+
+    setStatusSafely(i18n.statusReady, "ready");
+    await autoCaptureRequestMemories({
+      item,
+      conversationKey,
+      userMessageText: retryPair.userMessage.text,
+    });
     scheduleChatTitle(
       body,
       conversationKey,
@@ -3447,20 +3438,17 @@ async function runRetryLatestAssistantResponse(
       assistantMessage,
       effectiveRequestConfig,
     );
-
-    setStatusSafely(i18n.statusReady, "ready");
-    await autoCaptureRequestMemories({
-      item,
-      conversationKey,
-      userMessageText: retryPair.userMessage.text,
-      selectedTexts: getMessageSelectedTexts(retryPair.userMessage),
-    });
   } catch (err) {
     const isCancelled =
       isPanelRequestCancelled(body, thisRequestId) ||
       Boolean(getPanelAbortController(body)?.signal.aborted) ||
       (err as { name?: string }).name === "AbortError";
     if (isCancelled) {
+      if (assistantMessage.text)
+        assistantMessage.contextRefs = {
+          ...assistantMessage.contextRefs,
+          streamIssue: "cancelled",
+        };
       if (assistantMessage.text) {
         assistantMessage.timestamp = Date.now();
         assistantMessage.modelName = effectiveRequestConfig.model;
@@ -3477,7 +3465,13 @@ async function runRetryLatestAssistantResponse(
       errMsg,
       screenshotImages.length,
     );
-    assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
+    if (assistantMessage.text.trim()) {
+      assistantMessage.contextRefs = {
+        ...assistantMessage.contextRefs,
+        streamIssue: "interrupted",
+      };
+    } else
+      assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
     await settle();
     setStatusSafely(
       `Retry failed: ${`${errMsg}${retryHint}`.slice(0, 48)}`,
@@ -3494,6 +3488,7 @@ export const sendQuestion = panelChatRequest(
 
 async function runSendQuestion(
   {
+    conversationKey,
     ui,
     thisRequestId,
     requestAbortController,
@@ -3517,17 +3512,20 @@ async function runSendQuestion(
   citationMode?: Promise<boolean>,
 ) {
   const citationsEnabled = await (citationMode ??
-    getConversationCitationsEnabled(getConversationKey(item)));
+    getConversationCitationsEnabled(conversationKey));
   const i18n = getPanelI18n();
 
   try {
-    await ensureConversationLoaded(item);
+    await ensureConversationLoaded(item, conversationKey);
+    if (!loadedConversationKeys.has(conversationKey)) {
+      refreshChat(body, item);
+      return;
+    }
     throwIfRequestAborted(requestAbortController.signal);
   } catch (err) {
     if ((err as { name?: string }).name === "AbortError") return;
     throw err;
   }
-  const conversationKey = getConversationKey(item);
   const { refreshChatSafely, setStatusSafely } = createPanelUpdateHelpers(
     body,
     item,
@@ -3549,7 +3547,8 @@ async function runSendQuestion(
     : null;
   const historyForLLM = history.slice();
   const generatedImageContext = collectRecentGeneratedImageDataUrls(history);
-  const requestFileAttachments = normalizeModelFileAttachments(attachments);
+  const requestedFiles = attachments;
+
   let effectiveRequestConfig: EffectiveRequestConfig;
   try {
     effectiveRequestConfig = resolveEffectiveRequestConfig({
@@ -3564,6 +3563,28 @@ async function runSendQuestion(
     setStatusSafely(errMsg, "error");
     return;
   }
+  if (
+    requestedFiles?.some(
+      (a) => !a.textContent?.trim() && a.category !== "image",
+    )
+  ) {
+    try {
+      attachments = await prepareChatAttachments(
+        requestedFiles,
+        effectiveRequestConfig.apiBase,
+      );
+      const recovered = attachments.filter(
+        (a, i) => a.textContent && !requestedFiles[i].textContent?.trim(),
+      );
+      if (recovered.length)
+        question = buildModelPromptWithFileContext(question, recovered);
+      if (requestAbortController.signal.aborted) return;
+    } catch (error) {
+      setStatusSafely(String(error), "error");
+      return;
+    }
+  }
+  const requestFileAttachments = normalizeModelFileAttachments(attachments);
   const shownQuestion = displayQuestion || question;
   const selectedTextsForMessage = normalizeSelectedTexts(selectedTexts);
   const selectedTextSourcesForMessage = normalizeSelectedTextSources(
@@ -3683,6 +3704,11 @@ async function runSendQuestion(
     );
 
   const markCancelled = async () => {
+    if (assistantMessage.text)
+      assistantMessage.contextRefs = {
+        ...assistantMessage.contextRefs,
+        streamIssue: "cancelled",
+      };
     // Keep partial output (or the placeholder for editing/retrying).
     if (!assistantMessage.text) assistantMessage.text = `*(${i18n.cancelled})*`;
     await settle();
@@ -3819,6 +3845,13 @@ async function runSendQuestion(
     );
     assistantMessage.text = sanitizeText(answer) || assistantMessage.text;
     await settle();
+
+    setStatusSafely(i18n.statusReady, "ready");
+    await autoCaptureRequestMemories({
+      item,
+      conversationKey,
+      userMessageText: userMessage.text,
+    });
     scheduleChatTitle(
       body,
       conversationKey,
@@ -3826,27 +3859,30 @@ async function runSendQuestion(
       assistantMessage,
       effectiveRequestConfig,
     );
-
-    setStatusSafely(i18n.statusReady, "ready");
-    await autoCaptureRequestMemories({
-      item,
-      conversationKey,
-      userMessageText: userMessage.text,
-      selectedTexts: selectedTextsForMessage,
-    });
   } catch (err) {
     const isCancelled =
       isPanelRequestCancelled(body, thisRequestId) ||
       Boolean(getPanelAbortController(body)?.signal.aborted) ||
       (err as { name?: string }).name === "AbortError";
     if (isCancelled) {
+      if (assistantMessage.text)
+        assistantMessage.contextRefs = {
+          ...assistantMessage.contextRefs,
+          streamIssue: "cancelled",
+        };
       await markCancelled();
       return;
     }
 
     const errMsg = (err as Error).message || "Error";
     const retryHint = resolveMultimodalRetryHint(errMsg, imageCount);
-    assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
+    if (assistantMessage.text.trim()) {
+      assistantMessage.contextRefs = {
+        ...assistantMessage.contextRefs,
+        streamIssue: "interrupted",
+      };
+    } else
+      assistantMessage.text = i18n.operationFailed(`${errMsg}${retryHint}`);
     await settle();
 
     setStatusSafely(
@@ -3993,7 +4029,23 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
     return;
   }
 
-  const conversationKey = getConversationKey(item);
+  const conversationKey = getConversationKey(item, body);
+  if (historyLoadFailures.has(conversationKey)) {
+    const warning = doc.createElement("div");
+    warning.className = "llm-welcome";
+    const retry = doc.createElement("button");
+    retry.textContent =
+      "History unavailable. Retry / 历史记录读取失败，点击重试";
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      await ensureConversationLoaded(item, conversationKey);
+      if (getConversationKey(item, body) === conversationKey)
+        refreshChat(body, item);
+    });
+    warning.append(retry);
+    chatBox.replaceChildren(warning);
+    return;
+  }
   const isGlobalConversation = isGlobalChatKey(conversationKey);
   const mutateChatWithScrollGuard = (fn: () => void) => {
     withScrollGuard(chatBox, conversationKey, fn);
@@ -4909,6 +4961,86 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
       }
     }
 
+    if (!isUser && !msg.streaming) {
+      const zh = getPanelLang().startsWith("zh");
+      const addMessageNote = (text: string) => {
+        const el = doc.createElement("div");
+        el.style.cssText =
+          "font-size:0.92em;line-height:1.55;margin-block:6px;padding:3px 8px;border-inline-start:3px solid #c38a33;color:inherit";
+        el.textContent = text;
+        bubble.appendChild(el);
+        return el;
+      };
+      const issue = msg.contextRefs?.streamIssue;
+      const warnings = {
+        limit: zh
+          ? "达到输出长度上限，回答未完。可以发送「继续」。"
+          : "Output limit reached. Ask the model to continue.",
+        filtered: zh
+          ? "回答被服务商截断，以下内容可能不完整。"
+          : "The service filtered part of this answer.",
+        interrupted: zh
+          ? "回答中断，已保留收到的部分。"
+          : "Interrupted. Only the received portion is shown.",
+        cancelled: zh
+          ? "已停止生成，以下为部分回答。"
+          : "Generation stopped. Partial answer.",
+        unconfirmed: zh
+          ? "未收到结束标记，请检查回答是否完整。"
+          : "No end marker received. Check the last paragraph.",
+        upload: "",
+      };
+      if (
+        issue &&
+        Object.prototype.hasOwnProperty.call(warnings, issue) &&
+        warnings[issue]
+      )
+        addMessageNote(warnings[issue]);
+      if (msg.contextRefs?.attachmentFallback)
+        addMessageNote(
+          zh
+            ? "附件上传失败，已提供本地提取的文字。"
+            : "File upload failed. Local text excerpts were supplied.",
+        );
+      if (answerNotSaved(msg)) {
+        const notice = addMessageNote(
+          zh
+            ? "本轮未完整保存，关闭前请复制。 "
+            : "This turn is not fully saved. Copy before closing. ",
+        );
+        const action = (text: string, run: () => Promise<boolean>) => {
+          const button = doc.createElement("button") as HTMLButtonElement;
+          button.type = "button";
+          button.textContent = text;
+          button.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            button.disabled = true;
+            try {
+              if (!(await run()))
+                button.textContent = zh ? "失败，请重试" : "Failed. Try again";
+              else if (getConversationKey(item, body) === conversationKey)
+                refreshChat(body, item);
+            } catch {
+              button.textContent = zh ? "失败，请重试" : "Failed. Try again";
+            } finally {
+              button.disabled = false;
+            }
+          });
+          notice.appendChild(button);
+        };
+        if (msg.messageId)
+          action(zh ? "仅重试保存" : "Retry local save", () =>
+            retryLocalAnswerSave(conversationKey, msg),
+          );
+        action(zh ? "复制本轮" : "Copy turn", async () => {
+          const prev = history[index - 1];
+          const text =
+            prev?.role === "user" ? prev.text + "\n\n" + msg.text : msg.text;
+          return copyTextToClipboard(body, text);
+        });
+      }
+    }
+
     const documentCoverage = msg.contextRefs?.documentCoverage;
     const coverageRows = Array.isArray(documentCoverage)
       ? documentCoverage.filter(
@@ -5101,8 +5233,27 @@ export function refreshChat(body: Element, item?: Zotero.Item | null) {
 // "Clear all history" (Settings) deletes every conversation row. Drop the
 // in-memory copies and move each open panel to a fresh conversation, so the
 // next message is not appended under a deleted key.
+onConversationRemoved(({ conversationKey: key, kind }) => {
+  chatHistory.delete(key);
+  historyLoadFailures.delete(key);
+  loadedConversationKeys.delete(key);
+  loadingConversationTasks.delete(key);
+  conversationContextPool.delete(key);
+  zoneBSummaryCache.delete(key);
+  summaryCheckpointCache.delete(key);
+  if (kind !== "content") {
+    for (const map of [
+      activeGlobalConversationByLibrary,
+      activePaperConversationByItem,
+    ])
+      for (const [id, current] of map) if (current === key) map.delete(id);
+  }
+  clearConversationDraft(key);
+});
+
 onChatHistoryCleared(() => {
   chatHistory.clear();
+  historyLoadFailures.clear();
   loadedConversationKeys.clear();
   loadingConversationTasks.clear();
   conversationContextPool.clear();

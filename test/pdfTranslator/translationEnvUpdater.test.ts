@@ -350,6 +350,25 @@ describe("translation environment updater", function () {
     for (const dir of probeDirs) assert.include(removed, dir);
   });
 
+  it("shares forced and automatic runtime checks and never serves a stale success during repair", async function () {
+    const { verifyTranslationEnvironmentRuntime: verify } =
+      await import("../../src/modules/pdfTranslator/translationEnvUpdater");
+    installSucceeds = true;
+    const { environment } = await installOrUpdate(() => undefined);
+    const before = layoutChecks.length;
+    probeFails = true;
+    const results = await Promise.all(
+      Array.from({ length: 24 }, (_, i) => verify(environment, i % 2 === 0)),
+    );
+    assert.isTrue(results.every((r) => !r.ok));
+    assert.lengthOf(layoutChecks, before + 1);
+    probeFails = false;
+    assert.isTrue((await verify(environment)).ok);
+    assert.lengthOf(layoutChecks, before + 2);
+    assert.isTrue((await verify(environment)).ok);
+    assert.lengthOf(layoutChecks, before + 2);
+  });
+
   it("cleans up a failed layout check before activating the staged environment", async function () {
     installSucceeds = true;
     probeFails = true;

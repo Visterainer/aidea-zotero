@@ -419,8 +419,8 @@
   border-color: #9d8657;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions {
+  /* Let the dropdowns stack above the textarea in the input section. */
   position: relative;
-  isolation: isolate;
 }
 #llm-main[data-composer-theme="skin:christmas-ribbon"] .llm-actions::before {
   content: "";

@@ -5,15 +5,11 @@
  * required by pdf2zh_next's OpenAI-compatible backend.
  * -------------------------------------------------------------------------*/
 
-import {
-  getModelChoices,
-  type ModelChoice,
-} from "../contextPanel/setupHandlers/controllers/modelSelectionController";
-import { getApiProfiles } from "../contextPanel/prefHelpers";
+import { getModelChoices, getStringPref } from "../contextPanel/prefHelpers";
+import { boundChoice, choiceProfile } from "../contextPanel/modelChoices";
 import { normalizeModelId } from "../../utils/oauthModelSelection";
 import {
   getOAuthProviderPingInfo,
-  markerToProvider,
   readProviderOAuthCredential,
   type OAuthProviderId,
 } from "../../utils/oauthCli";
@@ -33,6 +29,7 @@ export interface OAuthProxyConfig {
 }
 
 export interface TranslateCredentials {
+  providerId?: string;
   /** Model identifier, e.g. "gemini-2.5-pro" */
   modelId: string;
   /** API key / OAuth access_token */
@@ -68,27 +65,10 @@ function normalizeApiBaseUrl(url: string): string {
   return cleaned;
 }
 
-const OAUTH_LABEL_TO_PROVIDER: Record<string, OAuthProviderId> = {
-  codex: "openai-codex",
-  copilot: "github-copilot",
-};
-
 const KNOWN_OAUTH_PROVIDERS = new Set<OAuthProviderId>([
   "openai-codex",
   "github-copilot",
 ]);
-
-function getStringPref(key: string): string {
-  try {
-    const value = Zotero.Prefs.get(
-      `${addon.data.config.prefsPrefix}.${key}`,
-      true,
-    );
-    return typeof value === "string" ? value : "";
-  } catch {
-    return "";
-  }
-}
 
 type CachedOAuthModelRow = {
   id: string;
@@ -112,54 +92,6 @@ function parseOAuthModelCache(): Partial<
   }
 }
 
-function providerFromLabel(providerLabel?: string): OAuthProviderId | null {
-  const normalized = String(providerLabel || "")
-    .trim()
-    .toLowerCase();
-  if (!normalized) return null;
-  return OAUTH_LABEL_TO_PROVIDER[normalized] || null;
-}
-
-function providerFromApiBase(apiBase?: string): OAuthProviderId | null {
-  return markerToProvider(String(apiBase || "").trim());
-}
-
-function inferProviderFromModelName(modelName: string): OAuthProviderId | null {
-  const normalized = normalizeModelId(modelName);
-  if (!normalized) return null;
-  if (
-    normalized.startsWith("gpt-") ||
-    normalized.startsWith("o1") ||
-    normalized.startsWith("o3")
-  ) {
-    return "openai-codex";
-  }
-  // Gemini models are only reachable through GitHub Copilot now that the
-  // Gemini CLI OAuth route is gone.
-  if (
-    normalized.startsWith("gemini-") ||
-    normalized.startsWith("claude-") ||
-    normalized.startsWith("deepseek-") ||
-    normalized.startsWith("grok-")
-  ) {
-    return "github-copilot";
-  }
-  return null;
-}
-
-function modelExistsInProviderCache(
-  provider: OAuthProviderId,
-  modelName: string,
-  cache: Partial<Record<OAuthProviderId, CachedOAuthModelRow[]>>,
-): boolean {
-  const models = cache[provider];
-  if (!Array.isArray(models)) return false;
-  const normalizedModel = normalizeModelId(modelName);
-  return models.some(
-    (row) => normalizeModelId(String(row.id || "")) === normalizedModel,
-  );
-}
-
 function getCachedProviderModel(
   provider: OAuthProviderId,
   modelName: string,
@@ -173,36 +105,6 @@ function getCachedProviderModel(
       (row) => normalizeModelId(String(row.id || "")) === normalizedModel,
     ) || null
   );
-}
-
-function detectOAuthProviderForModel(
-  modelName: string,
-  providerLabel?: string,
-  apiBase?: string,
-): OAuthProviderId | null {
-  // Highest priority: explicit oauth:// marker on the chosen model entry.
-  const byApiBase = providerFromApiBase(apiBase);
-  if (byApiBase) return byApiBase;
-
-  const cache = parseOAuthModelCache();
-  const byLabel = providerFromLabel(providerLabel);
-  if (byLabel && modelExistsInProviderCache(byLabel, modelName, cache)) {
-    return byLabel;
-  }
-  for (const provider of Object.keys(cache) as OAuthProviderId[]) {
-    if (!KNOWN_OAUTH_PROVIDERS.has(provider)) continue;
-    if (modelExistsInProviderCache(provider, modelName, cache)) {
-      return provider;
-    }
-  }
-
-  // Next: chat tab's persisted provider (same user-level model state).
-  const persistedProviderLabel = getStringPref("lastUsedModelProvider");
-  const byPersistedLabel = providerFromLabel(persistedProviderLabel);
-  if (byPersistedLabel) return byPersistedLabel;
-
-  // Last-resort heuristic by model prefix.
-  return byLabel || inferProviderFromModelName(modelName);
 }
 
 function extractBearerToken(headers: Record<string, string>): string {
@@ -265,147 +167,38 @@ async function resolveOAuthProviderCredentials(
   return null;
 }
 
-async function resolveFromApiBaseAndKey(
-  modelId: string,
-  apiBaseRaw?: string,
-  apiKeyRaw?: string,
+/** Resolve only through enabled choices. Legacy selections must be unique. */
+export async function resolveModelCredentials(
+  modelName: string,
+  providerId?: string,
+  routeStamp?: string,
 ): Promise<TranslateCredentials | null> {
-  const apiBase = String(apiBaseRaw || "").trim();
-  const apiKey = String(apiKeyRaw || "").trim();
-  if (!apiBase) return null;
+  if (!modelName) return null;
 
-  const providerFromMarker = markerToProvider(apiBase);
-  if (providerFromMarker) {
-    return resolveOAuthProviderCredentials(providerFromMarker, modelId);
+  const { choices } = getModelChoices();
+  const entry = boundChoice(choices, modelName, providerId, routeStamp);
+  if (!entry) return null;
+  if (KNOWN_OAUTH_PROVIDERS.has(entry.providerId as OAuthProviderId)) {
+    const result = await resolveOAuthProviderCredentials(
+      entry.providerId as OAuthProviderId,
+      entry.model,
+    );
+    return result && { ...result, providerId: entry.providerId };
   }
-
+  const profile = choiceProfile(entry);
+  if (!profile) return null;
   return {
-    modelId,
+    modelId: profile.model,
+    providerId: entry.providerId,
     apiKey: "aidea-oauth-proxy",
     apiUrl: "http://127.0.0.1:1/v1",
     oauthProxy: {
       provider: "openai-compatible",
       accessToken: "",
-      apiKey,
-      apiBase: normalizeApiBaseUrl(apiBase),
+      apiKey: profile.apiKey.trim(),
+      apiBase: normalizeApiBaseUrl(profile.apiBase),
     },
   };
-}
-
-async function resolveFromProfiles(
-  modelName: string,
-): Promise<TranslateCredentials | null> {
-  const profiles = getApiProfiles();
-  const normalized = normalizeModelId(modelName);
-
-  // 1) Exact model match on any profile.
-  for (const profile of Object.values(profiles)) {
-    const profileModel = String(profile.model || "").trim();
-    if (!profileModel) continue;
-    if (normalizeModelId(profileModel) !== normalized) continue;
-    const creds = await resolveFromApiBaseAndKey(
-      profileModel,
-      profile.apiBase,
-      profile.apiKey,
-    );
-    if (creds) return creds;
-  }
-
-  // 2) Fallback to primary profile when it has explicit API base.
-  const primary = profiles.primary;
-  if (primary?.apiBase?.trim()) {
-    const creds = await resolveFromApiBaseAndKey(
-      modelName,
-      primary.apiBase,
-      primary.apiKey,
-    );
-    if (creds) return creds;
-  }
-
-  return null;
-}
-
-/**
- * Resolve API credentials from a model name.
- *
- * Looks up the model in the shared model list (same source as the chat and
- * translate model selectors) and extracts the apiKey + apiBase.
- *
- * @param modelName  the model name as shown in the selector
- * @returns          credentials, or `null` if the model can't be resolved
- */
-export async function resolveModelCredentials(
-  modelName: string,
-  providerId?: string,
-): Promise<TranslateCredentials | null> {
-  if (!modelName) return null;
-
-  const { choices } = getModelChoices();
-  const normalized = normalizeModelId(modelName);
-
-  // A saved provider is a routing constraint, not a preference. Do not send
-  // document text to another endpoint just because it advertises the same ID.
-  let entry: ModelChoice | undefined;
-  if (providerId) {
-    entry =
-      choices.find(
-        (c) => c.model === modelName && c.providerId === providerId,
-      ) ||
-      choices.find(
-        (c) =>
-          normalizeModelId(c.model) === normalized &&
-          c.providerId === providerId,
-      );
-    if (!entry) return null;
-    if (KNOWN_OAUTH_PROVIDERS.has(providerId as OAuthProviderId)) {
-      return resolveOAuthProviderCredentials(
-        providerId as OAuthProviderId,
-        entry.model,
-      );
-    }
-    // A custom provider must supply its own HTTP endpoint. Never infer
-    // an OAuth provider or use the primary profile for a stale custom row.
-    if (!/^https?:\/\//i.test(entry.apiBase?.trim() || "")) return null;
-    return resolveFromApiBaseAndKey(entry.model, entry.apiBase, entry.apiKey);
-  } else {
-    entry =
-      choices.find((c) => c.model === modelName) ||
-      choices.find((c) => normalizeModelId(c.model) === normalized);
-  }
-
-  if (!entry) return null;
-
-  // 1) Resolve directly from the selected model entry.
-  const entryResolved = await resolveFromApiBaseAndKey(
-    entry.model,
-    entry.apiBase,
-    entry.apiKey,
-  );
-  if (entryResolved) {
-    return entryResolved;
-  }
-
-  // 2) Resolve via saved profile slots (same source used by chat).
-  const profileResolved = await resolveFromProfiles(entry.model);
-  if (profileResolved) {
-    return profileResolved;
-  }
-
-  // 3) OAuth provider model inferred from cache/label/heuristics.
-  const provider = detectOAuthProviderForModel(
-    entry.model,
-    entry.provider,
-    entry.apiBase,
-  );
-  if (!provider) return null;
-  const oauthResolved = await resolveOAuthProviderCredentials(
-    provider,
-    entry.model,
-  );
-  if (oauthResolved) return oauthResolved;
-
-  // 4) Final fallback: try model name directly against profiles.
-  return resolveFromProfiles(modelName);
 }
 
 /**
@@ -415,21 +208,20 @@ export async function resolveModelCredentials(
 export async function resolveModelCredentialsOrThrow(
   modelName: string,
   providerId?: string,
+  routeStamp?: string,
 ): Promise<TranslateCredentials> {
-  const creds = await resolveModelCredentials(modelName, providerId);
+  const creds = await resolveModelCredentials(
+    modelName,
+    providerId,
+    routeStamp,
+  );
   if (!creds) {
     if (providerId)
       throw new Error(
         `Cannot use the selected provider "${providerId}" for model "${modelName}". Restore its configuration or select a different provider explicitly.`,
       );
-    const guessedProvider = detectOAuthProviderForModel(modelName);
-    const providerHint = guessedProvider
-      ? ` Provider guess: ${guessedProvider}.`
-      : "";
     throw new Error(
-      `Cannot resolve API credentials for model "${modelName}". ` +
-        `Please ensure the model is authenticated and has a valid API key/token.` +
-        providerHint,
+      `Cannot resolve API credentials for model "${modelName}". Please select an enabled model and provider.`,
     );
   }
   return creds;

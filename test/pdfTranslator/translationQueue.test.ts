@@ -1,4 +1,6 @@
 import { assert } from "chai";
+import { pdfFixture } from "./pdfFixture";
+import { createHash } from "node:crypto";
 import {
   MissingStagedFormatError,
   type OutputPlan,
@@ -209,6 +211,8 @@ describe("translation queue", function () {
   it("keeps the live draft when Gecko rejects admission, including a multibyte queue exceeding the pref limit", async function () {
     const g = globalThis as any;
     const original = g.Zotero;
+    const previousIO = g.IOUtils;
+    g.IOUtils = { exists: async () => true };
     const values = new Map<string, unknown>();
     let reject: "throw" | "ignore" | "size" = "throw";
     let queueWrites = 0;
@@ -277,6 +281,7 @@ describe("translation queue", function () {
       batch.removeDraftItem(item.id);
     } finally {
       g.Zotero = original;
+      g.IOUtils = previousIO;
     }
   });
 
@@ -401,6 +406,59 @@ describe("translation queue", function () {
       assert.isEmpty(delivered);
     });
   }
+
+  it("retains segment work only for the interrupted job and releases it on completion or cancellation", async function () {
+    const disposed: string[] = [];
+    let n = 0;
+    const queue = new TranslationQueue({
+      ...deps(),
+      createCheckpoint() {
+        const dir = `/tmp/private-scope-${++n}`;
+        return {
+          dir,
+          async dispose() {
+            disposed.push(dir);
+          },
+        };
+      },
+    });
+    queue.add(
+      [
+        { attachmentID: 1, title: "A" },
+        { attachmentID: 2, title: "B" },
+      ],
+      SETTINGS,
+    );
+    await settle();
+    const dir = jobs[0].request.segmentCacheDir!;
+    assert.isNotEmpty(dir);
+    jobs[0].finish({
+      status: "error",
+      message: "Incomplete translation (HTTP 401). Output was not delivered.",
+    });
+    await settle();
+    assert.equal(queue.getState().pauseKind, "credentials");
+    assert.isEmpty(delivered);
+    assert.isEmpty(disposed);
+    assert.notInclude(stored, dir);
+    queue.resume();
+    await settle();
+    assert.equal(jobs[1].request.segmentCacheDir, dir);
+    jobs[1].finish(done("/tmp/out-1"));
+    await settle();
+    assert.deepEqual(disposed, [dir]);
+    const next = jobs[2].request.segmentCacheDir!;
+    assert.notEqual(next, dir);
+    queue.stop();
+    await settle();
+    queue.resume();
+    await settle();
+    assert.equal(jobs[3].request.segmentCacheDir, next);
+    jobs[3].finish({ status: "error", message: "provider: HTTP 503" });
+    await settle();
+    queue.cancel(queue.getState().items[1].id);
+    assert.deepEqual(disposed, [dir, next]);
+  });
 
   it("pauses on a rate limit reported by the engine", async function () {
     const queue = new TranslationQueue(deps());
@@ -911,6 +969,120 @@ describe("translation queue", function () {
     });
     const parsedRow = () => JSON.parse(stored).items[0];
 
+    it("retains a single-document failure through clear and restart, then retries filing without a job", async function () {
+      let fail = true;
+      const d: QueueDeps = {
+        ...deps(),
+        inspect: async () => plan(),
+        validateStaging: async () => true,
+        async publish(_p, _f, completed, receipt) {
+          if (fail) {
+            receipt("dual:library", 100);
+            throw new Error("disk full");
+          }
+          assert.deepEqual(completed, ["mono:library", "dual:library"]);
+          receipt("dual:folder");
+          return { itemIDs: [100], savedFiles: ["/folder/dual.pdf"] };
+        },
+      };
+      const q = new TranslationQueue(d);
+      await q.fileSingle(plan(), files, dir, SETTINGS, 15).then(
+        () => assert.fail("expected disk failure"),
+        (e) => assert.include(String(e), "disk full"),
+      );
+      q.clearFinished();
+      const held = q.getState().items[0];
+      q.remove(held.id);
+      assert.equal(q.getState().items.length, 1);
+      assert.equal(q.add(entries, SETTINGS).duplicates, 1);
+      assert.property(parsedRow(), "pendingDelivery");
+      const restored = new TranslationQueue(d);
+      fail = false;
+      restored.retryFailed();
+      await settle();
+      assert.deepEqual(statuses(restored), ["done"]);
+      assert.equal(parsedRow().warningCount, 15);
+      assert.equal(parsedRow().percent, 100);
+      assert.isEmpty(jobs);
+    });
+
+    it("rechecks an offline preflight without reusing overwrite consent and skips duplicate retries", async function () {
+      let inspected = 0;
+      const d: QueueDeps = {
+        ...deps(),
+        inspect: async (item) => {
+          inspected++;
+          assert.isFalse(item.output.overwrite);
+          return plan();
+        },
+        publish: async () => ({ itemIDs: [], savedFiles: [] }),
+      };
+      const q = new TranslationQueue(d);
+      q.add([{ attachmentID: 1, title: "A", preflightError: "offline" }], {
+        ...SETTINGS,
+        output: { ...SETTINGS.output, overwrite: true },
+      });
+      const id = q.getState().items[0].id;
+      q.retryFailed();
+      assert.isEmpty(jobs);
+      await q.reinspect(id, () => false);
+      assert.isEmpty(jobs);
+      q.pause();
+      await q.reinspect(id, () => true);
+      assert.equal(inspected, 2);
+      assert.deepEqual(statuses(q), ["queued"]);
+      assert.equal(q.add(entries, SETTINGS).duplicates, 1);
+      q.resume();
+      await settle();
+      assert.lengthOf(jobs, 1);
+      jobs[0].finish({ status: "error", message: "sample job failed" });
+      await settle();
+      q.pause();
+      q.add(entries, SETTINGS);
+      q.retryFailed();
+      assert.deepEqual(statuses(q), ["failed", "queued"]);
+    });
+
+    it("does not admit a queue which leaves no room for its first checkpoint", function () {
+      const q = new TranslationQueue(deps());
+      q.pause();
+      assert.throws(
+        () =>
+          q.add(
+            [{ ...entries[0], title: "A".repeat(1024 * 1024 - 5120) }],
+            SETTINGS,
+          ),
+        /too large/,
+      );
+      assert.isEmpty(q.getState().items);
+      assert.isEmpty(jobs);
+    });
+
+    it("records warnings even without ERROR lines", async function () {
+      const q = new TranslationQueue({
+        ...deps(),
+        inspect: async () => plan(),
+        publish: async (_p, _f, _c, receipt) => {
+          receipt("dual:library");
+          receipt("dual:folder");
+          return { itemIDs: [], savedFiles: [] };
+        },
+      });
+      q.add(entries, SETTINGS);
+      await settle();
+      jobs[0].finish({
+        ...output,
+        progress: {
+          status: "done",
+          progress: 100,
+          message: "",
+          warningCount: 15,
+        },
+      });
+      await settle();
+      assert.equal(q.getState().items[0].warningCount, 15);
+    });
+
     it("re-inspects stale preflight, freezes authorization, narrows one job and skips a complete row", async function () {
       const inspected: number[] = [];
       let dirsCreated = 0;
@@ -1020,8 +1192,8 @@ describe("translation queue", function () {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "aidea-queue-test"));
       try {
         const paper = path.join(root, "论文.pdf");
-        const approved = "%PDF-1.4\nThe approved document";
-        const replacement = "%PDF-1.4\nAnother document with other content";
+        const approved = pdfFixture("The approved document");
+        const replacement = pdfFixture("The tampered document");
         fs.writeFileSync(paper, approved);
         const attachment = {
           id: 1,
@@ -1042,13 +1214,15 @@ describe("translation queue", function () {
           },
         };
         g.PathUtils = {
-          tempDir: root,
+          localProfileDir: root,
           filename: path.basename,
           join: path.join,
           isAbsolute: path.isAbsolute,
         };
         let race = false;
         g.IOUtils = {
+          makeDirectory: async (dir: string) =>
+            fs.mkdirSync(dir, { recursive: true }),
           createUniqueDirectory: async (dir: string, prefix: string) =>
             fs.mkdtempSync(path.join(dir, prefix)),
           copy: async (src: string, dest: string) => {
@@ -1056,6 +1230,8 @@ describe("translation queue", function () {
             fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);
           },
           read: async (p: string) => fs.readFileSync(p),
+          computeHexDigest: async (p: string) =>
+            createHash("sha256").update(fs.readFileSync(p)).digest("hex"),
           stat: async (p: string) => {
             const stat = fs.statSync(p);
             return {
@@ -1072,7 +1248,7 @@ describe("translation queue", function () {
           return {
             ...plan(),
             pdfPath: paper,
-            sourceStamp: `${s.size}:${s.mtimeMs}:${s.birthtimeMs}`,
+            sourceStamp: `${s.size}:${s.mtimeMs}:${s.birthtimeMs}:${createHash("sha256").update(fs.readFileSync(paper)).digest("hex")}`,
           };
         };
         const { prepareQueueInput } =
@@ -1105,7 +1281,14 @@ describe("translation queue", function () {
           1,
           "a changed source never went to the job runner",
         );
-        assert.deepEqual(fs.readdirSync(root), [path.basename(paper)]);
+        assert.sameMembers(fs.readdirSync(root), [
+          path.basename(paper),
+          "aidea-translate-tmp",
+        ]);
+        assert.isEmpty(
+          fs.readdirSync(path.join(root, "aidea-translate-tmp")),
+          "No pinned PDF remains after rejection",
+        );
       } finally {
         Object.assign(g, original);
         fs.rmSync(root, { recursive: true, force: true });
@@ -1274,7 +1457,7 @@ describe("translation queue", function () {
         jobs[0].finish(output);
         await settle();
         const row = q.getState().items[0];
-        assert.equal(row.percent, 100);
+        assert.equal(row.percent, 99);
         assert.equal(
           row.status,
           interrupt === "publication error" ? "failed" : "running",
@@ -1451,7 +1634,12 @@ describe("translation queue", function () {
       assert.equal(writes, 0);
       assert.isEmpty(removedDirs);
       canSave = true;
+      assert.isTrue(
+        q.getState().paused,
+        "a failed checkpoint must suspend further spending",
+      );
       q.retry(q.getState().items[0].id);
+      q.resume();
       await settle();
       assert.equal(writes, 1);
       assert.lengthOf(jobs, 1);

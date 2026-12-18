@@ -20,11 +20,12 @@ import {
 import { getDocumentAdapter } from "./document/registry";
 import {
   isSelectionTranslateEnabled,
+  isSelectionTranslateAutoEnabled,
+  allowSelectionDocumentContext,
   warmSelectionTranslateColdStartForReader,
 } from "./selectionTranslate";
 import { setStatus } from "./textUtils";
 import {
-  selectedFileAttachmentCache,
   selectedFilePreviewExpandedCache,
   activePaperConversationByItem,
 } from "./state";
@@ -220,7 +221,9 @@ export async function bootstrapSharedReaderPanel(
       }
       if (
         adapter?.selectionContextPolicy.strategy === "cold-start-cache" &&
-        isSelectionTranslateEnabled()
+        isSelectionTranslateEnabled() &&
+        isSelectionTranslateAutoEnabled() &&
+        allowSelectionDocumentContext()
       ) {
         const status = host.querySelector("#llm-status") as HTMLElement | null;
         const i18n = getPanelI18n();

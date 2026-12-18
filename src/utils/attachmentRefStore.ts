@@ -1,9 +1,12 @@
+import { COMPOSE } from "../modules/contextPanel/composePrefs";
 import {
   ATTACHMENT_BLOBS_TABLE,
   extractManagedBlobHash,
+  managedBlobLocation,
   removeAttachmentFile,
   tryLockAttachmentBlob,
 } from "../modules/contextPanel/attachmentStorage";
+import { selectedFileAttachmentCache } from "../modules/contextPanel/state";
 import { fileUrlToPath } from "./pathFileUrl";
 
 export type AttachmentRefOwnerType = "conversation" | "note";
@@ -65,6 +68,14 @@ async function ensureAttachmentRefTables(): Promise<void> {
 
 async function filterKnownBlobHashes(hashes: string[]): Promise<string[]> {
   if (!hashes.length) return [];
+  if (hashes.length > 400) {
+    const known: string[] = [];
+    for (let start = 0; start < hashes.length; start += 400)
+      known.push(
+        ...(await filterKnownBlobHashes(hashes.slice(start, start + 400))),
+      );
+    return known;
+  }
   const placeholders = hashes.map(() => "?").join(", ");
   const rows = (await Zotero.DB.queryAsync(
     `SELECT hash FROM ${ATTACHMENT_BLOBS_TABLE} WHERE hash IN (${placeholders})`,
@@ -153,31 +164,41 @@ export async function clearOwnerAttachmentRefs(
 export async function reconcileNoteAttachmentRefsFromNoteContent(): Promise<void> {
   await ensureAttachmentRefTables();
   const rows = (await Zotero.DB.queryAsync(
-    `SELECT DISTINCT owner_id AS ownerId
-     FROM ${ATTACHMENT_REFS_TABLE}
-     WHERE owner_type = 'note'`,
-  )) as Array<{ ownerId?: unknown }> | undefined;
-  if (!rows?.length) return;
-
-  for (const row of rows) {
-    const ownerId = Number(row.ownerId);
-    if (!Number.isFinite(ownerId) || ownerId <= 0) continue;
-    let noteHtml: string | null;
+    `SELECT owner_id,blob_hash FROM ${ATTACHMENT_REFS_TABLE} WHERE owner_type='note'`,
+  )) as Array<{ owner_id: number; blob_hash: string }>;
+  const existing: RefMap = new Map(),
+    desired: RefMap = new Map();
+  for (const row of rows || []) addOwner(existing, row.owner_id, row.blob_hash);
+  for (const [ownerId, hashes] of existing) {
     try {
       const note = await Zotero.Items.getAsync(ownerId);
-      noteHtml = note && note.isNote() ? note.getNote() : null;
-    } catch (_err) {
-      // Unloaded or unreadable note data is not evidence of deletion. Keep
-      // its refs so the following GC cannot delete a still-linked file.
-      continue;
+      if (note && note.isNote())
+        for (const hash of extractManagedBlobHashesFromNoteHtml(note.getNote()))
+          addOwner(desired, ownerId, hash);
+    } catch {
+      desired.set(ownerId, hashes);
     }
-    if (noteHtml === null) {
-      await clearOwnerAttachmentRefs("note", ownerId);
-      continue;
-    }
-    const hashes = extractManagedBlobHashesFromNoteHtml(noteHtml);
-    await replaceOwnerAttachmentRefs("note", ownerId, hashes);
   }
+  const changed = changedOwners(existing, desired);
+  if (!changed.length) return;
+  await Zotero.DB.executeTransaction(async () => {
+    for (const key of changed) {
+      let current: string[];
+      try {
+        const note = await Zotero.Items.getAsync(key);
+        current =
+          note && note.isNote()
+            ? extractManagedBlobHashesFromNoteHtml(note.getNote())
+            : [];
+      } catch {
+        continue; /* Keep unreadable notes. */
+      }
+      // Never swallow a failed write after deleting the old references.
+      await replaceOwnerAttachmentRefs("note", key, current, {
+        inTransaction: true,
+      });
+    }
+  });
 }
 
 function hasChatMessagesTable() {
@@ -186,46 +207,134 @@ function hasChatMessagesTable() {
   );
 }
 
-/** Rebuild from every branch, including archives imported by older builds. */
+type RefMap = Map<number, Set<string>>;
+function addOwner(refs: RefMap, key: number, hash: string) {
+  if (!refs.has(key)) refs.set(key, new Set());
+  refs.get(key)!.add(hash);
+}
+function changedOwners(existing: RefMap, desired: RefMap): number[] {
+  return [...new Set([...existing.keys(), ...desired.keys()])].filter((key) => {
+    const before = existing.get(key),
+      after = desired.get(key);
+    return (
+      before?.size !== after?.size ||
+      [...(before || [])].some((hash) => !after?.has(hash))
+    );
+  });
+}
+async function changedConversationRefs(keys?: number[]) {
+  const existing: RefMap = new Map(),
+    desired: RefMap = new Map();
+  const where = (field: string) =>
+    keys ? ` AND ${field} IN (${keys.map(() => "?").join(",")})` : "";
+  const rows = (await Zotero.DB.queryAsync(
+    `SELECT conversation_key, attachments_json FROM zotero_ai_chat_messages
+      WHERE attachments_json IS NOT NULL AND attachments_json NOT IN ('','[]')${where("conversation_key")}`,
+    keys,
+  )) as Array<{ conversation_key: number; attachments_json: string }>;
+  for (const row of rows || []) {
+    // Check inactive branches, too. Never delete based on malformed metadata.
+    const attachments = JSON.parse(row.attachments_json);
+    if (!Array.isArray(attachments))
+      throw new Error("Invalid attachment metadata");
+    for (const a of attachments) {
+      const hash = extractManagedBlobHash(a?.storedPath);
+      if (hash) addOwner(desired, row.conversation_key, hash);
+    }
+  }
+  const saved = (await Zotero.DB.queryAsync(
+    `SELECT owner_id,blob_hash FROM ${ATTACHMENT_REFS_TABLE} WHERE owner_type='conversation'${where("owner_id")}`,
+    keys,
+  )) as { owner_id: number; blob_hash: string }[];
+  for (const row of saved || [])
+    addOwner(existing, row.owner_id, row.blob_hash);
+  return { changed: changedOwners(existing, desired), desired };
+}
+
+/** Scan every branch, scope the SQL, and serialize only the owners which changed. */
 export async function reconcileConversationAttachmentRefs(
   conversationKeys?: readonly number[],
   options?: { inTransaction?: boolean },
 ): Promise<void> {
+  if (conversationKeys && !conversationKeys.length) return;
   await ensureAttachmentRefTables();
   if (!(await hasChatMessagesTable())) return;
-  const rows = (await Zotero.DB.queryAsync(
-    "SELECT conversation_key, attachments_json FROM zotero_ai_chat_messages",
-  )) as Array<{ conversation_key: number; attachments_json?: string }>;
-  const wanted = conversationKeys ? new Set(conversationKeys) : undefined;
-  const owners = new Map<number, Set<string>>();
-  for (const key of conversationKeys || []) owners.set(key, new Set());
-  for (const row of rows || []) {
-    if (wanted && !wanted.has(row.conversation_key)) continue;
-    let hashes = owners.get(row.conversation_key);
-    if (!hashes) owners.set(row.conversation_key, (hashes = new Set()));
-    // Fail closed: malformed metadata must never authorize file deletion.
-    const attachments = JSON.parse(row.attachments_json || "[]");
-    if (!Array.isArray(attachments))
-      throw new Error("Invalid attachment metadata");
-    for (const attachment of attachments) {
-      const hash = extractManagedBlobHash(attachment?.storedPath);
-      if (hash) hashes.add(hash);
+  const keys = conversationKeys
+    ? [...new Set(conversationKeys.filter((k) => normalizeOwnerId(k) === k))]
+    : undefined;
+  for (let i = 0; i < (keys?.length ?? 1); i += 400) {
+    const batch = keys?.slice(i, i + 400);
+    const initial = await changedConversationRefs(batch);
+    if (!initial.changed.length) continue;
+    const apply = async () => {
+      for (let offset = 0; offset < initial.changed.length; offset += 400) {
+        const owners = initial.changed.slice(offset, offset + 400);
+        // Recheck after waiting for the write lock so a concurrent send wins.
+        const current = options?.inTransaction
+          ? initial
+          : await changedConversationRefs(owners);
+        for (const key of options?.inTransaction ? owners : current.changed)
+          await replaceOwnerAttachmentRefs(
+            "conversation",
+            key,
+            [...(current.desired.get(key) || [])],
+            { inTransaction: true },
+          );
+      }
+    };
+    if (options?.inTransaction) await apply();
+    else await Zotero.DB.executeTransaction(apply);
+  }
+}
+
+const pendingFiles = new Map<string, number>();
+export function retainAttachmentFiles(
+  files: readonly { storedPath?: string }[],
+) {
+  const hashes = files
+    .map((a) => extractManagedBlobHash(a.storedPath))
+    .filter(Boolean);
+  for (const hash of hashes)
+    pendingFiles.set(hash, (pendingFiles.get(hash) || 0) + 1);
+  return () => {
+    for (const hash of hashes) {
+      const count = pendingFiles.get(hash) || 0;
+      if (count <= 1) pendingFiles.delete(hash);
+      else pendingFiles.set(hash, count - 1);
     }
+  };
+}
+
+function draftBlobHashes() {
+  const hashes = new Set(pendingFiles.keys());
+  const addFiles = (
+    files: readonly { storedPath?: string; contentHash?: string }[],
+  ) => {
+    for (const file of files) {
+      const hash = extractManagedBlobHash(file.storedPath) || file.contentHash;
+      if (hash) hashes.add(hash.toLowerCase());
+    }
+  };
+  for (const files of selectedFileAttachmentCache.values()) addFiles(files);
+  // Enumerate closed panels and legacy drafts before the first GC on startup.
+  // Unreadable prefs abort this pass instead of authorizing an unlink.
+  const prefs =
+    typeof Services !== "undefined" && Services.prefs
+      ? Services.prefs
+      : typeof Cc !== "undefined"
+        ? Cc["@mozilla.org/preferences-service;1"]?.getService(Ci.nsIPrefBranch)
+        : undefined;
+  const keys = prefs?.getChildList?.(COMPOSE);
+  if (!keys) throw new Error("Cannot enumerate AIdea drafts");
+  for (const key of keys) {
+    const raw = Zotero.Prefs.get(key, true);
+    if (!raw) continue;
+    const draft = JSON.parse(String(raw));
+    if (draft.files !== undefined && !Array.isArray(draft.files))
+      throw new Error("Invalid file draft");
+    addFiles(draft.files || []);
   }
-  for (const [key, hashes] of owners)
-    await replaceOwnerAttachmentRefs("conversation", key, [...hashes], options);
-  if (!wanted) {
-    // A full rebuild also drops refs owned by conversations that no longer
-    // have any message (deleted, or wiped by "clear all history"); otherwise
-    // their blobs stay referenced forever and are never collected.
-    await Zotero.DB.queryAsync(
-      `DELETE FROM ${ATTACHMENT_REFS_TABLE}
-       WHERE owner_type = 'conversation'
-         AND owner_id NOT IN (
-           SELECT DISTINCT conversation_key FROM zotero_ai_chat_messages
-         )`,
-    );
-  }
+  return hashes;
 }
 
 export async function collectAndDeleteUnreferencedBlobs(
@@ -247,6 +356,7 @@ export async function collectAndDeleteUnreferencedBlobs(
     [cutoff],
   )) as Array<{ hash: string; path: string; created_at: number }> | undefined;
   if (!rows?.length) return;
+  const draftFiles = draftBlobHashes();
 
   // Message saves and their ref-table sync are separate. A newly saved message
   // containing the hash (in its path or contentHash) vetoes the claim even in
@@ -255,7 +365,11 @@ export async function collectAndDeleteUnreferencedBlobs(
     ? `AND NOT EXISTS (SELECT 1 FROM zotero_ai_chat_messages WHERE attachments_json LIKE ?)`
     : "";
   for (const { hash, path, created_at } of rows) {
-    if (!/^[a-f0-9]{64}$/.test(hash) || extractManagedBlobHash(path) !== hash)
+    if (
+      draftFiles.has(hash) ||
+      !/^[a-f0-9]{64}$/.test(hash) ||
+      !managedBlobLocation(path, hash)
+    )
       continue;
     let release: (() => void) | undefined;
     try {
@@ -263,7 +377,7 @@ export async function collectAndDeleteUnreferencedBlobs(
       // the transaction first and skip busy hashes rather than waiting for IO.
       const claimed = await Zotero.DB.executeTransaction(async () => {
         release = tryLockAttachmentBlob(hash);
-        if (!release) return false;
+        if (!release || draftBlobHashes().has(hash)) return false;
         // Matching the selected timestamp revalidates the original age cutoff.
         return Zotero.DB.valueQueryAsync<string>(
           `DELETE FROM ${ATTACHMENT_BLOBS_TABLE}
@@ -282,7 +396,8 @@ export async function collectAndDeleteUnreferencedBlobs(
       });
       // Never unlink on a failed/rolled-back claim. Keep only the hash locked
       // until the old file is gone: a re-upload can then safely reuse its path.
-      if (claimed === path) await removeAttachmentFile(path);
+      if (claimed === path && managedBlobLocation(path, hash))
+        await removeAttachmentFile(path);
     } finally {
       release?.();
     }

@@ -1,6 +1,7 @@
 import type { LinkCardBrand, LinkCardMetadata, WebSourceRef } from "./types";
 import {
   buildFallbackLinkCard,
+  isReusableCard,
   resolveLinkCardsBatch,
   webSourceToLinkCard,
 } from "./cardResolver";
@@ -528,14 +529,18 @@ export function enhanceBubbleLinkCards(params: {
   const missingEntries: Array<{ url: string; fallbackTitle?: string }> = [];
   for (const entry of entryList) {
     const key = webUrlKey(entry.url);
-    const known = persistedMap.get(key) || sourceMap.get(key);
+    const saved = persistedMap.get(key);
+    const known =
+      saved && !saved.degraded
+        ? saved
+        : sourceMap.get(key) || (isReusableCard(saved) ? saved : undefined);
     if (known) {
       initialCards.push(known);
     } else {
       initialCards.push(
         buildFallbackLinkCard(entry.url, {
           fallbackTitle: entry.fallbackTitle,
-          degraded: false,
+          degraded: true,
         }),
       );
       missingEntries.push(entry);
@@ -646,7 +651,8 @@ export function enhanceBubbleLinkCards(params: {
         .map((e) => mergedMap.get(webUrlKey(e.url)))
         .filter((c): c is LinkCardMetadata => Boolean(c));
       renderCardsIntoBubble(mergedCards);
-      onCardsPersisted?.(mergedCards);
+      const valid = mergedCards.filter((card) => !card.degraded);
+      if (valid.length) onCardsPersisted?.(valid);
     })
     .catch(() => {
       /* keep graceful initial cards */

@@ -126,6 +126,15 @@ export async function ensureChatTransferSchema(
         AFTER INSERT ON ${table} WHEN NEW.uuid IS NULL OR NEW.uuid = ''
         BEGIN UPDATE ${table} SET uuid = ${randomID} WHERE ${key} = NEW.${key}; END`);
     }
+    const paperColumns = await rows(`PRAGMA table_info(${P})`);
+    if (!paperColumns.some((c) => c.name === "source_library_id"))
+      await Zotero.DB.queryAsync(
+        `ALTER TABLE ${P} ADD COLUMN source_library_id INTEGER`,
+      );
+    if (!paperColumns.some((c) => c.name === "source_item_key"))
+      await Zotero.DB.queryAsync(
+        `ALTER TABLE ${P} ADD COLUMN source_item_key TEXT`,
+      );
     for (const orphan of orphans) {
       // Earlier versions used the Zotero item ID directly as the conversation key.
       const item =
@@ -147,10 +156,20 @@ export async function ensureChatTransferSchema(
           `INSERT INTO ${G} (conversation_key,library_id,created_at,title) VALUES (?,?,?,?)`,
           [
             orphan.conversation_key,
-            Zotero.Libraries.userLibraryID,
+            0, // Unassigned, never silently merge an unknown library into a personal backup.
             orphan.created_at,
             "Recovered legacy conversation / 旧版会话",
           ],
+        );
+    }
+    for (const row of await rows(
+      `SELECT DISTINCT parent_item_id FROM ${P} WHERE source_library_id IS NULL`,
+    )) {
+      const item = Zotero.Items.get(row.parent_item_id);
+      if (item && item.libraryID)
+        await Zotero.DB.queryAsync(
+          `UPDATE ${P} SET source_library_id=?,source_item_key=? WHERE parent_item_id=? AND source_library_id IS NULL`,
+          [item.libraryID, item.key || null, row.parent_item_id],
         );
     }
     // This frozen, versioned identity is only assigned to pre-transfer records.
@@ -293,7 +312,7 @@ export async function reconcileTransferredConversations(): Promise<void> {
         "",
       );
       await Zotero.DB.queryAsync(
-        `INSERT INTO ${P} (conversation_key,parent_item_id,created_at,title,uuid,legacy_key${copiedColumns.map((name) => "," + name).join("")}) VALUES (?,?,?,?,?,?${",?".repeat(copiedColumns.length)})`,
+        `INSERT INTO ${P} (conversation_key,parent_item_id,created_at,title,uuid,legacy_key,source_library_id,source_item_key${copiedColumns.map((name) => "," + name).join("")}) VALUES (?,?,?,?,?,?,?,?${",?".repeat(copiedColumns.length)})`,
         [
           c.conversation_key,
           item.id,
@@ -301,6 +320,8 @@ export async function reconcileTransferredConversations(): Promise<void> {
           title,
           c.uuid,
           c.legacy_key ?? null,
+          item.libraryID,
+          item.key,
           ...copiedColumns.map(
             (name) =>
               c[name] ??
@@ -420,7 +441,19 @@ export type ExportScope = {
   libraryID: number;
   conversationKey?: number;
   paperItemID?: number;
+  /** Explicit, separate choice for old records where no library can be proved. */
+  includeUnassigned?: boolean;
 };
+
+export async function countUnassignedChats(): Promise<number> {
+  await ensureChatTransferSchema();
+  return (
+    Number(
+      await scalar(`SELECT (SELECT COUNT(*) FROM ${P} WHERE source_library_id IS NULL)
+      + (SELECT COUNT(*) FROM ${G} WHERE library_id=0)`),
+    ) || 0
+  );
+}
 export async function exportChatArchive(
   scope: ExportScope,
   blobs?: ResourceBlobs,
@@ -434,17 +467,26 @@ export async function exportChatArchive(
       ...(await rows(`SELECT *, 'paper' AS kind FROM ${P}`)),
     ];
     for (const c of all) {
-      const item =
-        c.kind === "paper" ? Zotero.Items.get(c.parent_item_id) : null;
-      // A permanently deleted item no longer tells us its library. Keep these
-      // otherwise unreachable chats in the personal-library backup scope.
       const libraryID =
-        c.kind === "global"
-          ? c.library_id
-          : item
-            ? item.libraryID
-            : Zotero.Libraries.userLibraryID;
-      if (libraryID !== scope.libraryID) continue;
+        c.kind === "global" ? c.library_id : c.source_library_id;
+      if (
+        libraryID !== scope.libraryID &&
+        !(
+          !libraryID &&
+          scope.includeUnassigned &&
+          !scope.conversationKey &&
+          !scope.paperItemID
+        )
+      )
+        continue;
+      const current =
+        c.kind === "paper" ? Zotero.Items.get(c.parent_item_id) : null;
+      const item =
+        current &&
+        current.libraryID === libraryID &&
+        (!c.source_item_key || c.source_item_key === current.key)
+          ? current
+          : null;
       if (
         scope.conversationKey !== undefined &&
         c.conversation_key !== scope.conversationKey
@@ -512,7 +554,11 @@ export async function exportChatArchive(
           json(saved) ||
           transferSource(item) ||
           (c.kind === "paper"
-            ? { library: null, key: "", title: c.title || "Unavailable source" }
+            ? {
+                library: libraryID ? libraryIdentity(libraryID) : null,
+                key: c.source_item_key || "",
+                title: c.title || "Unavailable source",
+              }
             : null),
         activeLeaf: ids.get(leaf) || null,
         messages: portableMessages,
@@ -615,11 +661,7 @@ async function planImport(
       const existingLibrary =
         existing.kind === "global"
           ? existing.library_id
-          : (
-              Zotero.Items.get(existing.parent_item_id) || {
-                libraryID: Zotero.Libraries.userLibraryID,
-              }
-            ).libraryID;
+          : existing.source_library_id;
       if (existingLibrary !== libraryID)
         throw new Error(
           "Conversation belongs to another library / 会话属于其他文库",
@@ -634,8 +676,16 @@ async function planImport(
       result.conversations++;
       if (sourceItem)
         add(
-          `INSERT INTO ${P} (conversation_key,parent_item_id,created_at,title,uuid) VALUES (?,?,?,?,?)`,
-          [key, sourceItem.id, c.createdAt, c.title, c.uuid],
+          `INSERT INTO ${P} (conversation_key,parent_item_id,created_at,title,uuid,source_library_id,source_item_key) VALUES (?,?,?,?,?,?,?)`,
+          [
+            key,
+            sourceItem.id,
+            c.createdAt,
+            c.title,
+            c.uuid,
+            sourceItem.libraryID,
+            sourceItem.key,
+          ],
         );
       else
         add(
@@ -886,9 +936,10 @@ export async function importChatArchive(
     if (!preview) {
       for (const action of actions)
         await Zotero.DB.queryAsync(action.sql, action.args);
+      const verifiedResources = new Map();
       for (const { id, message } of resourceRows) {
         const restored = message.resources?.length
-          ? await restoreMessageResources(message, blobs!)
+          ? await restoreMessageResources(message, blobs!, verifiedResources)
           : undefined;
         const record = (
           await rows(

@@ -2,6 +2,8 @@ import { assert } from "chai";
 import {
   __paperSearchTest,
   readPaperQuery,
+  registerPaperSearchObserver,
+  shutdownPaperSearch,
   searchPaperCandidates,
 } from "../src/modules/contextPanel/paperSearch";
 import { resolvePaperContextRefFromAttachment } from "../src/modules/contextPanel/paperAttribution";
@@ -30,6 +32,80 @@ describe("paper search", function () {
       });
       assert.isNull(readPaperQuery(`${value} again`, value.length + 6, null));
     });
+  });
+
+  it("indexes 10,000 PDFs once, refreshes after notification, keeps the preferred result and ignores cancelled requests", async function () {
+    const g = globalThis as any,
+      prior = g.Zotero;
+    let fields = 0,
+      itemsLoaded = 0,
+      notify: (event: string) => void = () => {},
+      unregistered = 0;
+    const items = Array.from({ length: 10000 }, (_, idx) => ({
+      id: idx + 1,
+      attachmentContentType: "application/pdf",
+      isAttachment: () => true,
+      isRegularItem: () => false,
+      getField: (k: string) => {
+        fields++;
+        return k === "title" ? "Test paper " + idx : "";
+      },
+    }));
+    g.Zotero = {
+      Items: {
+        getAll: async () => {
+          itemsLoaded += items.length;
+          return items;
+        },
+      },
+      Notifier: {
+        registerObserver(observer: any) {
+          notify = observer.notify;
+          return "papers";
+        },
+        unregisterObserver() {
+          unregistered++;
+        },
+      },
+    };
+    try {
+      registerPaperSearchObserver();
+      const results = await Promise.all(
+        ["test", "test p", "test paper"].map((q) =>
+          searchPaperCandidates(1, q),
+        ),
+      );
+      assert.deepEqual(
+        results.map((r) => r.length),
+        [20, 20, 20],
+      );
+      results[0][0].attachments[0].title = "changed";
+      assert.equal(
+        (await searchPaperCandidates(1, "test"))[0].attachments[0].title,
+        "Test paper 0",
+      );
+      assert.equal(
+        (await searchPaperCandidates(1, "", null, 1, 9999))[0].itemId,
+        9999,
+      );
+      assert.equal(itemsLoaded, 10000);
+      assert.equal(fields, 40000);
+      notify("modify");
+      assert.deepEqual(
+        await searchPaperCandidates(1, "", null, 20, undefined, () => true),
+        [],
+      );
+      assert.equal(itemsLoaded, 10000);
+      items.splice(1);
+      items[0].getField = (k: string) => (k === "title" ? "Café 光学" : "");
+      assert.equal((await searchPaperCandidates(1, "cafe 光学"))[0].itemId, 1);
+      assert.equal(itemsLoaded, 10001);
+      assert.deepEqual(await searchPaperCandidates(1, "", 1), []);
+    } finally {
+      shutdownPaperSearch();
+      g.Zotero = prior;
+    }
+    assert.equal(unregistered, 1);
   });
 
   describe("paperSearch normalization", function () {

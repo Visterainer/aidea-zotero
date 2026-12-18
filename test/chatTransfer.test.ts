@@ -20,12 +20,14 @@ import { DatabaseSync } from "node:sqlite";
 import {
   ensureChatTransferSchema,
   reconcileTransferredConversations,
+  clearReboundPaperKeys,
   isGlobalChatKey,
   exportChatArchive,
   importChatArchive,
 } from "../src/utils/chatTransfer";
 import { parseChatArchive } from "../src/utils/chatTransferFormat";
 import {
+  encodeChatArchive,
   MAX_RESOURCE_BYTES,
   packChatBundle,
   readChatBundle,
@@ -140,7 +142,11 @@ describe("chat archive migration and merging (real SQLite)", function () {
     return f;
   };
 
+  let priorServices: unknown;
+
   beforeEach(function () {
+    priorServices = globals.Services;
+    globals.Services = { prefs: { getChildList: () => [] } };
     prior = globals.Zotero;
     priorIO = globals.IOUtils;
     files.clear();
@@ -162,9 +168,34 @@ describe("chat archive migration and merging (real SQLite)", function () {
   });
 
   afterEach(function () {
+    globals.Services = priorServices;
+    clearReboundPaperKeys();
     globals.Zotero = prior;
     globals.IOUtils = priorIO;
     for (const f of opened.splice(0)) f.db.close();
+  });
+
+  it("round trips compact archives that would exceed the 50 MiB limit if formatted", async function () {
+    const a = make();
+    seed(a);
+    use(a);
+    await ensureChatTransferSchema(async () => {});
+    const archive = await exportChatArchive({ libraryID: 1 });
+    const { MAX_ARCHIVE_BYTES } =
+      await import("../src/utils/chatTransferFormat");
+    const part = archive.conversations[0].messages[0];
+    part.selectedTexts = Array(53).fill("X".repeat(980000));
+    const bytes = Buffer.byteLength(JSON.stringify(archive));
+    part.selectedTexts.push("X".repeat(MAX_ARCHIVE_BYTES - bytes - 90));
+    const encoded = encodeChatArchive(archive);
+    assert.isAtMost(encoded.length, MAX_ARCHIVE_BYTES);
+    assert.isAbove(
+      Buffer.byteLength(JSON.stringify(archive, null, 2)),
+      MAX_ARCHIVE_BYTES,
+    );
+    await readChatBundle(encoded);
+    part.selectedTexts.push("Y".repeat(1024));
+    assert.throws(() => encodeChatArchive(archive));
   });
 
   it("keeps note-only blobs on read failures but collects confirmed removals", async function () {
@@ -454,6 +485,59 @@ describe("chat archive migration and merging (real SQLite)", function () {
     );
   });
 
+  it("round trips a 33 MiB PDF and resolves repeated 16 MiB file references to a single blob", async function () {
+    this.timeout(30000);
+    const f = make();
+    seed(f);
+    use(f);
+    await ensureChatTransferSchema(async () => {});
+    const archive = await exportChatArchive({ libraryID: 1 }, new Map());
+    const message = archive.conversations[0].messages[0];
+    const blobs = new Map<string, Uint8Array>();
+    message.resources = [];
+    for (const size of [33, 16]) {
+      const bytes = new Uint8Array(size * 1024 * 1024);
+      const hash = await resourceHash(bytes);
+      blobs.set(hash, bytes);
+      for (let i = 0; i < (size === 33 ? 1 : 9); i++)
+        message.resources.push({
+          index: message.resources.length,
+          kind: "attachment",
+          name: "document.pdf",
+          category: "pdf",
+          mimeType: "application/pdf",
+          hash,
+          size: bytes.byteLength,
+        });
+    }
+    const restored = await readChatBundle(
+      await packChatBundle({ archive, blobs }),
+    );
+    assert.equal(restored.blobs.size, 2);
+    assert.lengthOf(
+      restored.archive.conversations[0].messages[0].resources!,
+      10,
+    );
+  });
+
+  it("round trips the exact exported UTF-8 archive bytes", async function () {
+    const f = make();
+    seed(f);
+    use(f);
+    await ensureChatTransferSchema(async () => {});
+    const archive = await exportChatArchive({ libraryID: 1 });
+    archive.conversations[0].messages[0].text = "中英混排。Hello!";
+    const bytes = encodeChatArchive(archive);
+    assert.equal(
+      bytes.length,
+      new TextEncoder().encode(JSON.stringify(archive)).length,
+    );
+    assert.equal(
+      (await readChatBundle(bytes)).archive.conversations[0].messages[0].text,
+      "中英混排。Hello!",
+    );
+  });
+
   it("rejects corrupted resources, ZIP traversal, duplicate names and missing blobs before import", async function () {
     const f = make();
     seed(f);
@@ -525,7 +609,7 @@ describe("chat archive migration and merging (real SQLite)", function () {
       )
         new DataView(oversized.buffer).setUint32(
           i + 24,
-          33 * 1024 * 1024,
+          51 * 1024 * 1024,
           true,
         );
     let error = "";
@@ -552,6 +636,27 @@ describe("chat archive migration and merging (real SQLite)", function () {
       error = String(e);
     }
     assert.include(error, "expansion limit");
+  });
+
+  it("refuses stored entries whose declared and delivered sizes disagree", async function () {
+    const invalid = zipSync(
+      { "chat.json": new TextEncoder().encode("{}") },
+      { level: 0 },
+    );
+    const view = new DataView(
+      invalid.buffer,
+      invalid.byteOffset,
+      invalid.length,
+    );
+    const centralDirectory = view.getUint32(invalid.length - 6, true);
+    view.setUint32(centralDirectory + 24, 1, true);
+    let error = "";
+    try {
+      await readChatBundle(invalid);
+    } catch (e) {
+      error = String(e);
+    }
+    assert.include(error, "Invalid ZIP entry size");
   });
 
   it("rolls back imported messages when writing an attachment fails", async function () {
@@ -620,7 +725,7 @@ describe("chat archive migration and merging (real SQLite)", function () {
     );
   });
 
-  it("keeps chats whose paper was permanently deleted in the backup", async function () {
+  it("keeps unassigned chats separate unless explicitly included", async function () {
     const f = make();
     seed(f);
     f.db.exec(
@@ -628,13 +733,38 @@ describe("chat archive migration and merging (real SQLite)", function () {
     );
     use(f);
     await ensureChatTransferSchema(async () => {});
-    const archive = await exportChatArchive({ libraryID: 1 });
+    assert.isEmpty((await exportChatArchive({ libraryID: 1 })).conversations);
+    const archive = await exportChatArchive({
+      libraryID: 1,
+      includeUnassigned: true,
+    });
     assert.lengthOf(archive.conversations, 1);
     assert.lengthOf(archive.conversations[0].messages, 2);
     assert.equal(archive.conversations[0].source!.key, "");
-    const repeat = await importChatArchive(JSON.stringify(archive), 1, false);
-    assert.equal(repeat.messages, 0);
-    assert.equal(repeat.duplicates, 2);
+  });
+
+  it("keeps a deleted group paper scoped to the group after its parent disappears", async function () {
+    const f = make();
+    seed(f);
+    use(f);
+    f.db.exec(
+      `DELETE FROM ${G}; INSERT INTO ${P} VALUES (2000000001,7,100,'Group');`,
+    );
+    globals.Zotero.Items.get = () => ({ ...item, libraryID: 2 });
+    globals.Zotero.Libraries.get = (id: number) => ({
+      libraryType: id === 2 ? "group" : "user",
+    });
+    globals.Zotero.Groups = { getByLibraryID: () => ({ id: 15 }) };
+    await ensureChatTransferSchema(async () => {});
+    globals.Zotero.Items.get = () => false;
+    assert.isEmpty(
+      (await exportChatArchive({ libraryID: 1, includeUnassigned: true }))
+        .conversations,
+    );
+    const archive = await exportChatArchive({ libraryID: 2 });
+    assert.lengthOf(archive.conversations, 1);
+    assert.equal(archive.conversations[0].source?.library, "group:15");
+    assert.equal(archive.conversations[0].source?.key, item.key);
   });
 
   it("backs up old rows, preserves IDs and branches, assigns stable IDs including future inserts", async function () {

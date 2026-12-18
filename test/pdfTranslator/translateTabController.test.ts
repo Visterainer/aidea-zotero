@@ -172,7 +172,7 @@ describe("Translate tab job ownership", function () {
     };
     globals.ztoolkit = { log: () => {}, getGlobal: () => undefined };
     globals.PathUtils = {
-      get tempDir() {
+      get localProfileDir() {
         return work;
       },
       join,
@@ -260,6 +260,11 @@ describe("Translate tab job ownership", function () {
       prefs.get("extensions.zotero.aidea.translate.outputAttach") !== false;
     const sources = new WeakMap<Plan, Zotero.Item | null>();
     const engine: Engine = {
+      createOutputDir: () => fs.mkdtemp(join(work, "private-delivery-")),
+      prepareInput: async (plan) => ({
+        pdfPath: plan.pdfPath,
+        dispose: async () => {},
+      }),
       inspectTranslationOutputs: async (...args) => {
         const plan = await planFor(...args);
         sources.set(plan, args[0]);
@@ -580,6 +585,48 @@ describe("Translate tab job ownership", function () {
     assert.isFalse(job.isTranslationRunning());
   });
 
+  it("keeps the original segment scope for a provider interruption, then discards it", async function () {
+    const dirs: string[] = [];
+    const paths: string[] = [];
+    const p = panel(async (c, params) => {
+      c.setState("running");
+      const dir = params.segmentCacheDir!;
+      paths.push(params.pdfPath);
+      dirs.push(dir);
+      if (dirs.length === 1) {
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(join(dir, "segment"), "ok");
+        c.setState("error");
+        c.emit({
+          type: "error",
+          message:
+            "Incomplete translation (HTTP 401). Output was not delivered.",
+        });
+      } else {
+        assert.equal(await fs.readFile(join(dir, "segment"), "utf8"), "ok");
+        c.setState("error");
+        c.emit({ type: "error", message: "corrupt source document" });
+      }
+    });
+    const a = selected;
+    await p.select(a);
+    await p.fields.start.click();
+    assert.include(p.fields.pause.textContent, "Resume");
+    assert.isFalse(p.fields.pause.disabled);
+    assert.isEmpty(imported);
+    await p.select(attachment("B.pdf", 22));
+    await p.fields.pause.click();
+    assert.deepEqual(paths, [a.getFilePath(), a.getFilePath()]);
+    assert.equal(dirs[0], dirs[1]);
+    assert.isFalse(
+      await fs.access(dirs[0]).then(
+        () => true,
+        () => false,
+      ),
+    );
+    assert.equal(p.fields.pause.style.display, "none");
+  });
+
   it("busy and failed resumes leave a paused document resumable after selection changes", async function () {
     const running = gate();
     const processExited = gate();
@@ -849,6 +896,8 @@ describe("Translate tab job ownership", function () {
       "only copy",
     );
     assert.include(p.logs(), "folder is read-only");
+    assert.equal(p.progressBar.dataset.progressState, "stopped");
+    assert.notEqual(p.progressBar.getAttribute("aria-valuenow"), "100");
     await p.select(attachment("B.pdf", 22));
     const retry = p.fields["console-body"].children
       .flatMap((line) => line.children)
@@ -862,6 +911,8 @@ describe("Translate tab job ownership", function () {
     assert.lengthOf(attempts, 1);
     await retry.click();
     assert.lengthOf(attempts, 2);
+    assert.equal(p.progressBar.dataset.progressState, "complete");
+    assert.equal(p.progressBar.getAttribute("aria-valuenow"), "100");
     assert.lengthOf(stage, 1);
     assert.strictEqual(attempts[1].plan, attempts[0].plan);
     assert.equal(attempts[1].plan.pdfPath, a);
