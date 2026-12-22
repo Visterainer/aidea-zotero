@@ -1,87 +1,118 @@
-<p align="center">
-  <img src="../../addon/content/icons/icon-96.png" alt="Logo AIdea" width="88" />
-</p>
+<h1 align="center">
+  <a href="https://visterainer.github.io/aidea-zotero/fr/"><img src="../../addon/content/icons/icon-96.png" width="72" height="72" alt="Site officiel" /></a><br />
+  AIdea
+</h1>
 
-# AIdea
-
 <p align="center">
-  <a href="../../README.md">English</a>
-  ·
-  <a href="./README.zh-CN.md">简体中文</a>
-  ·
-  <a href="./README.zh-TW.md">繁體中文</a>
-  ·
-  <a href="./README.ja.md">日本語</a>
-  ·
-  <a href="./README.ko.md">한국어</a>
-  ·
-  <a href="./README.fr.md">Français</a>
+  <a href="https://github.com/Visterainer/aidea-zotero/releases/latest"><img src="https://img.shields.io/github/v/release/Visterainer/aidea-zotero?label=AIdea&amp;color=1463b3&amp;labelColor=26344e" alt="Dernière version d’AIdea" /></a>
+  <a href="https://visterainer.github.io/aidea-zotero/guide/fr/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-178375?labelColor=26344e" alt="Zotero 7–10" /></a>
+  <a href="https://github.com/Visterainer/aidea-zotero/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Visterainer/aidea-zotero/ci.yml?branch=master&amp;label=CI&amp;labelColor=26344e" alt="Compilation et tests unitaires" /></a>
 </p>
 
 <p align="center">
-  <a href="https://visterainer.github.io/aidea-zotero/">Site du projet</a> · <a href="https://visterainer.github.io/aidea-zotero/guide/">Guide d’utilisation</a> · <a href="https://github.com/Visterainer/aidea-zotero/releases/latest">Télécharger</a>
-</p>
-
-**AIdea est un assistant de lecture libre et gratuit pour Zotero 7 à 10.** Interrogez un passage de PDF ou d’EPUB, retrouvez la source citée et conservez l’explication dans une note rattachée à l’article.
-
-## Lire des PDF et des EPUB
-
-Dans [Attention Is All You Need](https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1) de Vaswani et ses collègues, on peut demander « Pourquoi la section 3.2.1 divise-t-elle les produits scalaires par √dₖ ? » La figure 2 et l’équation (1) situent cette opération. Le texte explique comment elle évite des gradients très faibles dans le softmax. Une référence localisée dans la réponse ouvre la page du PDF ou le chapitre de l’EPUB. Ajoutez un second article avec `@` pour comparer deux méthodes ou deux résultats dans la même discussion. Les raccourcis permettent de résumer les points clés, les méthodes ou les limites. Une capture d’écran permet aussi de poser une question sur une figure. Les réponses prennent en charge Markdown, les tableaux, le code et les formules LaTeX et peuvent être enregistrées dans une note Zotero.
-
-<p align="center">
-  <a href="../../site/public/media/reader/chat-en-US.jpg"><img src="../../site/public/media/reader/chat-en-US.jpg" alt="La figure 2 et l’équation (1) à côté d’une question sur le facteur d’échelle. Les réponses et la traduction de la sélection utilisent des exemples locaux en chinois simplifié." width="1400" /></a>
-  <br/><em>La figure 2 et l’équation (1) à côté d’une question sur le facteur d’échelle. Les réponses et la traduction de la sélection utilisent des exemples locaux en chinois simplifié.</em>
-</p>
-
-## Traduire et annoter un passage
-
-La traduction d’un terme ou d’un paragraphe sélectionné dans un PDF ou un EPUB s’affiche près du texte source. Elle peut rejoindre une note ou devenir le commentaire d’un nouveau surlignage. Il suffit de rouvrir le surlignage pour la relire.
-
-<p align="center">
-  <a href="../../site/public/media/reader/selection-en-US.jpg"><img src="../../site/public/media/reader/selection-en-US.jpg" alt="Le terme anglais « Scaled Dot-Product Attention » est traduit en chinois simplifié par « 缩放点积注意力 ». La traduction peut rejoindre une note ou un surlignage." width="1400" /></a>
-  <br/><em>Le terme anglais « Scaled Dot-Product Attention » est traduit en chinois simplifié par « 缩放点积注意力 ». La traduction peut rejoindre une note ou un surlignage.</em>
-</p>
-
-## Traduire un PDF ou un lot d’articles
-
-Un **PDF traduit** ou une **édition bilingue en vis-à-vis** peut être joint à la notice Zotero ou enregistré dans un dossier. Les pages numérisées sont réorientées avant la reconnaissance de caractères. La mise en page du texte traduit dans les tableaux et la copie des valeurs numériques ont également été améliorées.
-
-Pour un lot, la liste des articles peut être vérifiée avant le lancement. Par défaut, seuls les fichiers manquants aux formats et emplacements choisis sont produits, ce qui préserve les traductions déjà annotées. La file peut reprendre après un redémarrage de Zotero. Si le classement échoue après la traduction, une nouvelle tentative réutilise le fichier déjà produit.
-
-<p align="center">
-  <a href="../../site/public/media/reader/translation-en-US.jpg"><img src="../../site/public/media/reader/translation-en-US.jpg" alt="Les versions NeurIPS et arXiv du même article dans la liste du lot." width="1400" /></a>
-  <br/><em>Les versions NeurIPS et arXiv du même article dans la liste du lot.</em>
+  <strong>Un assistant IA libre et gratuit pour Zotero</strong><br />
+  Interrogez vos PDF et EPUB, vérifiez les sources et créez des PDF bilingues.
 </p>
 
 <p align="center">
-  <a href="../../doc/screenshots/translate_example_table.png"><img src="../../doc/screenshots/translate_example_table.png" alt="Page 6 en anglais à gauche et en chinois simplifié à droite. Le tableau 1 compare la complexité de calcul de plusieurs types de couches." width="1400" /></a>
-  <br/><em>Page 6 en anglais à gauche et en chinois simplifié à droite. Le tableau 1 compare la complexité de calcul de plusieurs types de couches.</em>
+  <strong><a href="https://github.com/Visterainer/aidea-zotero/releases/latest">↓ Télécharger</a></strong> ·
+  <a href="#premiers-pas">Premiers pas</a> ·
+  <a href="https://visterainer.github.io/aidea-zotero/guide/fr/">Guide</a><br />
+  <sub>
+    <a href="../../README.md">English</a>&thinsp;
+    <a href="./README.zh-CN.md">简体中文</a>&thinsp;
+    <a href="./README.zh-TW.md">繁體中文</a>&thinsp;
+    <a href="./README.ja.md">日本語</a>&thinsp;
+    <a href="./README.ko.md">한국어</a>&thinsp;
+    <strong>Français</strong>
+  </sub>
 </p>
 
 <p align="center">
-  <a href="../../site/public/media/factorminer-figure-1-en-zh.png"><img src="../../site/public/media/factorminer-figure-1-en-zh.png" alt="Figure 1 de FactorMiner, avec le schéma en anglais à gauche et en chinois simplifié à droite" width="1400" /></a>
-  <br/><em>La traduction intégrale peut aussi traduire les libellés des schémas d’architecture. Dans la figure 1 de FactorMiner, suivez les flèches bleues entre « Memory Retrieval » et « Library Update » dans l’original anglais à gauche. Dans la version en chinois simplifié à droite, ces étapes portent les noms « 记忆检索 » et « 库更新 ».</em>
+  <a href="../../site/public/media/reader/window-chat-en-US.jpg"><img src="../../site/public/media/reader/window-chat-en-US.jpg" alt="La figure 2 d’Attention Is All You Need et, dans le volet d’AIdea, un exemple de réponse sur le facteur d’échelle." width="100%" /></a><br />
+  <sub>« Pourquoi diviser par √dₖ ? » · <a href="https://arxiv.org/html/1706.03762v7#S3.SS2.SSS1"><em>Attention Is All You Need</em>, § 3.2.1</a> · Démo locale</sub>
 </p>
 
-## Conserver et transférer les discussions
+## Premiers pas
 
-L’exportation peut porter sur **une discussion, toutes celles d’un article ou celles d’une bibliothèque entière**. Le format JSON conserve le texte et les références. Une archive ZIP peut aussi inclure les captures d’écran et les fichiers ajoutés. L’importation fusionne les nouveaux messages et préserve les branches des conversations. Les documents originaux sont synchronisés séparément par Zotero. Sur un autre appareil, les références retrouvent les notices et les fichiers correspondants.
+1. **Installez AIdea.** [Téléchargez le fichier `.xpi`](https://github.com/Visterainer/aidea-zotero/releases/latest). Dans Zotero 7 à 10, ouvrez **Outils → Extensions**. Cliquez sur la roue dentée, choisissez l’installation depuis un fichier, sélectionnez le fichier téléchargé et redémarrez Zotero.
+2. **Connectez un modèle.** Ouvrez un article. Dans le volet AIdea à droite, ouvrez [Paramètres → Configuration du modèle](https://visterainer.github.io/aidea-zotero/guide/fr/#installation-et-connexion-des-modèles). Utilisez un compte ChatGPT ou GitHub Copilot, une API compatible avec OpenAI ou un modèle local via Ollama ou LM Studio.
+3. **Posez une question.** Sélectionnez un passage, cliquez sur **Ajouter du texte** et demandez « Sur quelle hypothèse repose cette conclusion ? » Suivez le lien de la citation pour vérifier la page du PDF ou le chapitre de l’EPUB, puis enregistrez la réponse dans une note Zotero.
+
+## Lecture et annotations
+
+| Fonction        | Dans Zotero                                                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Citations**   | Cliquez sur les guillemets pour activer ou désactiver les citations des prochaines réponses. Les citations précédentes restent visibles.                                                                         |
+| **Comparaison** | Tapez `@` pour ajouter un article, une note ou un ancien échange de la bibliothèque. Comparez deux méthodes.                                                                                                     |
+| **Figures**     | [Joignez une capture d’écran](https://visterainer.github.io/aidea-zotero/guide/fr/#joindre-un-passage-un-article-une-figure-ou-un-fichier) pour faire expliquer une figure ou une équation par un modèle visuel. |
+| **Traduction**  | Conservez [la traduction du passage sélectionné](../../site/public/media/reader/window-selection-en-US.jpg) dans une note ou un nouveau surlignage.                                                              |
+| **Raccourcis**  | Résumez les méthodes ou les limites en un clic. Les réponses peuvent inclure du Markdown, des tableaux, du code et des formules LaTeX.                                                                           |
+| **Auteurs**     | Activez les profils dans les paramètres. Faites un clic droit sur un article pour créer une note sur l’auteur correspondant, avec ses sources.                                                                   |
+
+## Traduction intégrale des PDF
+
+Avant la première traduction, [installez l’environnement de traduction](https://visterainer.github.io/aidea-zotero/guide/fr/#traduction-intégrale-des-pdf) dans l’onglet **Traduire**. Choisissez un **PDF traduit** ou une **édition bilingue en vis-à-vis**. Joignez le fichier à la notice Zotero ou enregistrez-le dans un dossier.
 
 <p align="center">
-  <a href="../../site/public/media/reader/export-en-US.jpg"><img src="../../site/public/media/reader/export-en-US.jpg" alt="Menu d’importation et trois périmètres d’exportation des discussions" width="1400" /></a>
-  <br/><em>Menu d’importation et trois périmètres d’exportation des discussions</em>
+  <a href="../../site/public/media/factorminer-figure-1-en-zh.png"><img src="../../site/public/media/factorminer-figure-1-en-zh.png" alt="Figure 1 de FactorMiner. À gauche, le schéma en anglais. À droite, les libellés et la légende en chinois simplifié." width="100%" /></a><br />
+  <sub><em>FactorMiner</em>, fig. 1 · Anglais et chinois · <a href="../screenshots/translate_example_table.png">Tableau bilingue</a></sub>
 </p>
 
-## Profils des auteurs correspondants
+<details>
+<summary><strong>Lots, OCR et reprise</strong></summary>
 
-AIdea peut produire des profils pour un ou plusieurs articles à partir du texte et de sources scientifiques publiques. Chaque profil cite ses sources et est enregistré dans une note Zotero sous la notice concernée. Une nouvelle génération actualise la note de profil AIdea existante.
+- Sélectionnez plusieurs articles et [vérifiez la liste des PDF](../../site/public/media/reader/translation-en-US.jpg) avant de lancer le lot. Par défaut, AIdea crée uniquement les fichiers manquants pour les formats et emplacements choisis, ce qui préserve les traductions déjà annotées.
+- AIdea corrige l’orientation des pages numérisées avant la reconnaissance de caractères (OCR). Les [options avancées](https://visterainer.github.io/aidea-zotero/guide/fr/#options-avancées-de-traduction) permettent de régler la mise en page des tableaux et la création du glossaire.
+- Si la traduction est terminée mais que l’enregistrement a échoué, cliquez sur **Retry save** pour enregistrer le fichier déjà produit, même après un redémarrage de Zotero. Si vous quittez Zotero en cours de traduction, il faudra peut-être relancer la tâche.
 
-## Modèles et langues
+</details>
 
-AIdea accepte les comptes ChatGPT et GitHub Copilot, les API compatibles OpenAI et les modèles locaux servis par Ollama ou LM Studio. Les modèles compatibles peuvent utiliser des niveaux de raisonnement distincts pour la discussion, la traduction de passages et celle de PDF entiers. L’historique et la mémoire propre à chaque bibliothèque restent sur l’appareil. Le service de modèle choisi traite les extraits nécessaires à chaque demande.
+## Modèles et confidentialité
 
-L’interface existe en 13 langues. La langue de traduction se choisit indépendamment.
+AIdea conserve sur votre appareil l’historique des discussions et la mémoire propre à chaque bibliothèque. Le fournisseur du modèle traite le contenu envoyé, qui peut inclure le texte intégral d’un article. Il peut facturer les requêtes.
+
+Depuis la version 4.3.1, la **traduction de la sélection** transmet par défaut le texte sélectionné seul. Vous pouvez autoriser l’envoi du contexte du document pour le modèle choisi.
+
+L’interface est disponible en **13 langues**. La langue cible se choisit indépendamment. Si le modèle le permet, vous pouvez [régler l’effort de raisonnement](https://visterainer.github.io/aidea-zotero/guide/fr/#régler-le-raisonnement-le-contexte-et-les-consignes) séparément pour les discussions, les passages et les PDF entiers.
+
+<details>
+<summary><strong>Transférer ses discussions</strong></summary>
+
+[Exportez une discussion ou toutes celles d’un article ou d’une bibliothèque](../../site/public/media/reader/export-en-US.jpg). Le format JSON conserve les textes et les références. Le format ZIP peut aussi inclure les captures d’écran et les fichiers ajoutés. L’importation fusionne les nouveaux messages et préserve les branches. Synchronisez les originaux séparément avec Zotero pour que les citations retrouvent les documents correspondants.
+
+</details>
+
+## Aide et développement
+
+[Site du projet](https://visterainer.github.io/aidea-zotero/fr/) · [Dépannage](https://visterainer.github.io/aidea-zotero/guide/fr/#dépannage) · [Signaler un bug](https://github.com/Visterainer/aidea-zotero/issues/new?template=bug_report.yml) · [Proposer une fonctionnalité](https://github.com/Visterainer/aidea-zotero/issues/new?template=feature_request.yml) · [Notes de version](https://github.com/Visterainer/aidea-zotero/releases)
+
+<details>
+<summary><strong>Compilation et tests unitaires</strong></summary>
+
+Avec Node.js 24 et npm, exécutez ces commandes à la racine du dépôt.
+
+```sh
+npm ci
+npm run build
+npm run test:unit
+```
+
+Le fichier d’installation se trouve dans `.scaffold/build/`. Consultez le [code source](../../src/) et les [tests](../../test/).
+
+</details>
+
+## Évolution des étoiles
+
+<p align="center">
+  <a href="https://www.star-history.com/?repos=Visterainer%2Faidea-zotero&amp;type=date&amp;legend=top-left">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=visterainer%2Faidea-zotero&amp;type=Date&amp;theme=dark" />
+      <img src="https://api.star-history.com/svg?repos=visterainer%2Faidea-zotero&amp;type=Date" alt="Nombre d’étoiles du dépôt AIdea sur GitHub au fil du temps" width="680" />
+    </picture>
+  </a>
+</p>
 
 ---
 
-[AGPL-3.0-or-later](../../LICENSE) · Projet dérivé de [llm-for-zotero](https://github.com/yilewang/llm-for-zotero) (Yile Wang) · [Mentions des tiers](../../THIRD_PARTY_NOTICES.md)
+[AGPL-3.0-or-later](../../LICENSE) · Projet dérivé de [llm-for-zotero](https://github.com/yilewang/llm-for-zotero) de Yile Wang · [Mentions des tiers](../../THIRD_PARTY_NOTICES.md)
