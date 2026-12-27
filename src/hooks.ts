@@ -16,6 +16,7 @@ import {
 import {
   injectLibraryPanel,
   removeLibraryPanel,
+  updateLibraryPanelVisibility,
 } from "./modules/contextPanel/libraryPanel";
 import { removeReaderPanels } from "./modules/contextPanel/readerPanel";
 import { initChatStore } from "./utils/chatStore";
@@ -307,6 +308,7 @@ export default {
   onShutdown,
   stopTranslationWork,
   onMainWindowLoad,
+  onLibraryViewLoad: updateLibraryPanelVisibility,
   onMainWindowUnload,
   onNotify,
   onPrefsEvent,

@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Visterainer/aidea-zotero/releases/latest"><img src="https://img.shields.io/github/v/release/Visterainer/aidea-zotero?label=AIdea&amp;color=1463b3&amp;labelColor=26344e" alt="Latest AIdea release" /></a>
-  <a href="https://visterainer.github.io/aidea-zotero/guide/en/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-178375?labelColor=26344e" alt="Zotero 7–10" /></a>
+  <a href="https://visterainer.github.io/aidea-zotero/guide/en/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-178375?labelColor=26344e" alt="Zotero 7–11" /></a>
   <a href="https://github.com/Visterainer/aidea-zotero/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Visterainer/aidea-zotero/ci.yml?branch=master&amp;label=CI&amp;labelColor=26344e" alt="Build and unit tests" /></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## Quick start
 
-1. **Install AIdea.** [Download the `.xpi`](https://github.com/Visterainer/aidea-zotero/releases/latest). In Zotero 7–10, open **Tools → Plugins** and choose **Install Plugin From File** from the gear menu. Select the file and restart Zotero.
+1. **Install AIdea.** [Download the `.xpi`](https://github.com/Visterainer/aidea-zotero/releases/latest). In Zotero 7–11, open **Tools → Plugins** and choose **Install Plugin From File** from the gear menu. Select the file and restart Zotero.
 2. **Connect a model.** Open a paper. In the AIdea sidebar, go to [Setting → Model Config](https://visterainer.github.io/aidea-zotero/guide/en/#install-aidea-and-connect-a-model). Sign in with ChatGPT or GitHub Copilot, use an OpenAI-compatible API, or connect a local model through Ollama or LM Studio.
 3. **Try it.** Select a passage, click **Add Text**, and ask “What assumption does this argument rely on?” Open a linked citation to check the PDF page or EPUB chapter, then save the answer as a Zotero note.
 

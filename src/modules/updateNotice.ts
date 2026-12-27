@@ -4,7 +4,7 @@ import { getPanelLang } from "./contextPanel/i18n";
 import { getUiLanguageOption } from "./contextPanel/languages";
 import { UPDATE_NOTICE_COPY } from "./updateNoticeCopy";
 
-export const NOTICE_ID = "v4.3.1-translation-privacy-v1";
+export const NOTICE_ID = "v4.3.2-zotero-11-v1";
 const noticePref = `${config.prefsPrefix}.updateNoticeSeen`;
 let active: HTMLDialogElement | null = null;
 
@@ -75,15 +75,7 @@ export function maybeShowUpdateNotice(win: Window): void {
     row.append(
       createElement(doc, "strong", "", { textContent: item.label + separator }),
     );
-    // Keep English action names readable even in right-to-left paragraphs.
-    const parts = item.text.split(/(Retry (?:local )?save)/);
-    parts.forEach((text, index) => {
-      row.append(
-        index % 2
-          ? createElement(doc, "bdi", "", { dir: "ltr", textContent: text })
-          : text,
-      );
-    });
+    row.append(item.text);
     changes.append(row);
   }
   const restart = createElement(doc, "p", "", {

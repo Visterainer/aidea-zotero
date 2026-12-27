@@ -47,7 +47,8 @@ interface LibraryPanelState {
   hasBootstrapped: boolean;
   bootstrapPromise: Promise<void> | null;
   mutationObserver: MutationObserver | null;
-  selectionListener: (() => void) | null;
+  boundPane: Element | null;
+  detachSelection: (() => void) | null;
   selectionPollTimer: number | null;
   lastSelectionSignature: string;
   lastSelectionState: LibrarySelectionState;
@@ -76,7 +77,8 @@ export function getSharedLibraryPanelHost(win: Window): HTMLElement {
       hasBootstrapped: false,
       bootstrapPromise: null,
       mutationObserver: null,
-      selectionListener: null,
+      boundPane: null,
+      detachSelection: null,
       selectionPollTimer: null,
       lastSelectionSignature: "",
       lastSelectionState: "empty",
@@ -161,6 +163,8 @@ export async function bootstrapSharedLibraryPanel(
 function isLibraryTab(win: any): boolean {
   try {
     const tabs = win?.Zotero_Tabs;
+    if (typeof tabs?.selectedIsLibrary === "boolean")
+      return tabs.selectedIsLibrary;
     const type = tabs?.selectedType;
     if (type) {
       return type === "library";
@@ -171,8 +175,21 @@ function isLibraryTab(win: any): boolean {
   return false;
 }
 
+// Zotero 11 scopes IDs to each library view. A reader-only window may
+// have no view, and a document lookup would target the first tab.
+function getLibraryElement(doc: Document, id: string): Element | null {
+  const pane = (doc.defaultView as _ZoteroTypes.MainWindow | null)?.ZoteroPane;
+  if (pane && "libraryView" in pane) {
+    const view = pane.libraryView as {
+      getElement(id: string): Element | null;
+    } | null;
+    return view?.getElement(id) ?? null;
+  }
+  return doc.getElementById(id);
+}
+
 function findItemMessagePane(doc: Document): Element | null {
-  return doc.getElementById("zotero-item-message");
+  return getLibraryElement(doc, "zotero-item-message");
 }
 
 const STANDALONE_SIDENAV_BUTTON_ID = "llm-library-standalone-sidenav-btn";
@@ -180,7 +197,7 @@ const STANDALONE_SIDENAV_WRAPPER_CLASS = "llm-library-standalone-pin-wrapper";
 const STANDALONE_SIDENAV_BUTTON_CLASS = "llm-library-standalone-sidenav-btn";
 
 function getItemPaneElement(doc: Document) {
-  return doc.getElementById("zotero-item-pane") as
+  return getLibraryElement(doc, "zotero-item-pane") as
     | (HTMLElement & {
         mode?: string;
         collapsed?: boolean;
@@ -192,7 +209,7 @@ function getItemPaneElement(doc: Document) {
 }
 
 function getItemMessagePaneElement(doc: Document) {
-  return doc.getElementById("zotero-item-message") as
+  return findItemMessagePane(doc) as
     | (HTMLElement & {
         render?: (
           content:
@@ -206,7 +223,8 @@ function getItemMessagePaneElement(doc: Document) {
 }
 
 function getItemMessageBoxElement(doc: Document): HTMLElement | null {
-  return doc.getElementById(
+  return getLibraryElement(
+    doc,
     "zotero-item-pane-message-box",
   ) as HTMLElement | null;
 }
@@ -244,9 +262,12 @@ function prepareStandaloneMessagePaneLayout(messagePane: HTMLElement): void {
 }
 
 function getItemPaneSidenavButtonContainer(doc: Document): HTMLElement | null {
-  return doc.querySelector(
-    "#zotero-view-item-sidenav .inherit-flex",
-  ) as HTMLElement | null;
+  return (
+    getLibraryElement(
+      doc,
+      "zotero-view-item-sidenav",
+    )?.querySelector<HTMLElement>(".inherit-flex") ?? null
+  );
 }
 
 function getStandaloneLibrarySidenavButton(doc: Document): HTMLElement | null {
@@ -275,10 +296,14 @@ function removeStandaloneLibrarySidenavButton(doc: Document): void {
 
 function ensureStandaloneLibrarySidenavButton(win: Window): void {
   const doc = win.document;
-  if (getStandaloneLibrarySidenavButton(doc)) return;
-
   const container = getItemPaneSidenavButtonContainer(doc);
   if (!container) return;
+  const existing = getStandaloneLibrarySidenavButton(doc);
+  if (existing?.parentElement) {
+    if (!container.contains(existing))
+      container.appendChild(existing.parentElement);
+    return;
+  }
 
   const wrapper = doc.createElement("div");
   wrapper.className = `pin-wrapper ${STANDALONE_SIDENAV_WRAPPER_CLASS}`;
@@ -414,6 +439,7 @@ async function ensureStandaloneLibraryPanelAppended(
     }
 
     prepareStandaloneMessagePaneLayout(messagePane);
+    if (getItemPaneElement(doc) !== itemPane) return;
     const latestMessageBox = getItemMessageBoxElement(doc);
     if (latestMessageBox && !latestMessageBox.contains(host)) {
       latestMessageBox.appendChild(host);
@@ -484,6 +510,8 @@ async function runLibraryPanelVisibilityUpdate(win: Window): Promise<void> {
   const doc = win.document;
   const state = panelStateByWindow.get(win);
   const itemPane = getItemPaneElement(doc);
+  if (!state) return;
+  bindLibraryPane(win, state, itemPane);
   if (!itemPane) return;
 
   if (!isLibraryTab(win)) {
@@ -540,6 +568,15 @@ async function runLibraryPanelVisibilityUpdate(win: Window): Promise<void> {
         !resolvedDisplayState.displayState.standaloneButtonVisible,
     },
   );
+  if (getItemPaneElement(doc) !== itemPane) return;
+  if (selectionState === "single" && !itemPane.contains(state.host)) {
+    const body = itemPane.querySelector("[data-aidea-library-section]");
+    if (body) {
+      body.appendChild(state.host);
+      state.host.style.display = "flex";
+      await bootstrapSharedLibraryPanel(win, state.host);
+    }
+  }
   if (resolvedDisplayState.displayState.standaloneButtonVisible) {
     ensureStandaloneLibrarySidenavButton(win);
   }
@@ -565,13 +602,6 @@ function scheduleLibraryPanelVisibilityUpdate(win: Window): void {
     });
   }, LIBRARY_VISIBILITY_UPDATE_DELAY_MS);
 }
-
-// ---------------------------------------------------------------------------
-// Standalone panel injection (for no-item-selected case)
-// ---------------------------------------------------------------------------
-
-// Removed: standalone panel injection logic.
-// We now only show the panel when an item is selected (handled by index.ts).
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -601,8 +631,37 @@ export async function injectLibraryPanel(
     );
   }
 
-  if (!state.mutationObserver) {
-    const observer = new win.MutationObserver((mutations: MutationRecord[]) => {
+  scheduleLibraryPanelVisibilityUpdate(win);
+}
+
+function unbindLibraryPane(win: Window, state: LibraryPanelState) {
+  state.mutationObserver?.disconnect();
+  state.mutationObserver = null;
+  try {
+    state.detachSelection?.();
+  } catch {
+    // The items tree may have already been destroyed with its tab.
+  }
+  state.detachSelection = null;
+  if (state.selectionPollTimer !== null)
+    win.clearInterval(state.selectionPollTimer);
+  state.selectionPollTimer = null;
+  state.boundPane = null;
+}
+
+// Follow tab switches and recreated library views without retaining the
+// old view's observer or removing a listener from a different items tree.
+function bindLibraryPane(
+  win: Window,
+  state: LibraryPanelState,
+  itemPane: Element | null,
+) {
+  if (state.boundPane === itemPane) return;
+  unbindLibraryPane(win, state);
+  if (!itemPane) return;
+  state.boundPane = itemPane;
+  const observer = new (win as _ZoteroTypes.MainWindow).MutationObserver(
+    (mutations: MutationRecord[]) => {
       if (state.applyingVisibility) return;
       const selectionState = getLibrarySelectionStateFromWindow(win);
       if (selectionState === "single") {
@@ -630,60 +689,41 @@ export async function injectLibraryPanel(
       });
       if (onlyPluginInternalChanges) return;
       scheduleLibraryPanelVisibilityUpdate(win);
-    });
+    },
+  );
 
-    const itemPane = getItemPaneElement(win.document);
-    if (itemPane) {
-      observer.observe(itemPane, {
-        attributes: true,
-        attributeFilter: ["view-type"],
-      });
+  observer.observe(itemPane, {
+    attributes: true,
+    attributeFilter: ["view-type"],
+  });
+  const messagePane = findItemMessagePane(win.document);
+  if (messagePane)
+    observer.observe(messagePane, { childList: true, subtree: true });
+  state.mutationObserver = observer;
+
+  try {
+    const onSelect = (win as any).ZoteroPane?.itemsView?.onSelect;
+    if (onSelect?.addListener) {
+      const listener = () => scheduleLibraryPanelVisibilityUpdate(win);
+      onSelect.addListener(listener);
+      state.detachSelection = () => onSelect.removeListener?.(listener);
+      return;
     }
-
-    const messagePane = findItemMessagePane(win.document);
-    if (messagePane) {
-      observer.observe(messagePane, {
-        childList: true,
-        subtree: true,
-      });
-    }
-
-    state.mutationObserver = observer;
+  } catch (err) {
+    ztoolkit.log("LLM: failed to attach library selection listener", err);
   }
-
-  let selectionListenerAttached = Boolean(state.selectionListener);
-  if (!state.selectionListener) {
-    state.selectionListener = () => scheduleLibraryPanelVisibilityUpdate(win);
-    try {
-      const onSelect = (win as any)?.ZoteroPane?.itemsView?.onSelect;
-      if (onSelect?.addListener) {
-        onSelect.addListener(state.selectionListener);
-        selectionListenerAttached = true;
-      } else {
-        state.selectionListener = null;
-      }
-    } catch (err) {
-      state.selectionListener = null;
-      ztoolkit.log("LLM: failed to attach library selection listener", err);
-    }
-  }
-
-  // Only poll as a fallback when ZoteroPane.itemsView.onSelect is unavailable.
-  if (!selectionListenerAttached && state.selectionPollTimer === null) {
-    const selectedItemIds = getLibrarySelectedItemIdsFromWindow(win);
-    state.lastSelectionSignature = selectedItemIds.join(",");
-    state.lastSelectionState = getLibrarySelectionState(
-      selectedItemIds.map((id) => ({ id })),
-    );
-    state.selectionPollTimer = win.setInterval(() => {
-      if (!isLibraryTab(win)) return;
-      const nextSignature = getLibrarySelectedItemIdsFromWindow(win).join(",");
-      if (nextSignature === state.lastSelectionSignature) return;
-      scheduleLibraryPanelVisibilityUpdate(win);
-    }, 350);
-  }
-
-  scheduleLibraryPanelVisibilityUpdate(win);
+  // Older builds may lack a selection event.
+  const selectedItemIds = getLibrarySelectedItemIdsFromWindow(win);
+  state.lastSelectionSignature = selectedItemIds.join(",");
+  state.lastSelectionState = getLibrarySelectionState(
+    selectedItemIds.map((id) => ({ id })),
+  );
+  state.selectionPollTimer = win.setInterval(() => {
+    if (!isLibraryTab(win)) return;
+    const nextSignature = getLibrarySelectedItemIdsFromWindow(win).join(",");
+    if (nextSignature === state.lastSelectionSignature) return;
+    scheduleLibraryPanelVisibilityUpdate(win);
+  }, 350);
 }
 
 // ---------------------------------------------------------------------------
@@ -702,24 +742,7 @@ export function removeLibraryPanel(win: Window): void {
     }
   }
 
-  if (state.mutationObserver) {
-    state.mutationObserver.disconnect();
-  }
-
-  if (state.selectionListener) {
-    try {
-      const onSelect = (win as any)?.ZoteroPane?.itemsView?.onSelect;
-      if (onSelect?.removeListener) {
-        onSelect.removeListener(state.selectionListener);
-      }
-    } catch (_err) {
-      void _err;
-    }
-  }
-
-  if (state.selectionPollTimer !== null) {
-    win.clearInterval(state.selectionPollTimer);
-  }
+  unbindLibraryPane(win, state);
 
   if (state.updateTimer !== null) {
     win.clearTimeout(state.updateTimer);
