@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Visterainer/aidea-zotero/releases/latest"><img src="https://img.shields.io/github/v/release/Visterainer/aidea-zotero?label=AIdea&amp;color=1463b3&amp;labelColor=26344e" alt="AIdea 最新版本" /></a>
-  <a href="https://visterainer.github.io/aidea-zotero/guide/zh-TW/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-178375?labelColor=26344e" alt="Zotero 7–10" /></a>
+  <a href="https://visterainer.github.io/aidea-zotero/guide/zh-TW/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-178375?labelColor=26344e" alt="Zotero 7–11" /></a>
   <a href="https://github.com/Visterainer/aidea-zotero/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Visterainer/aidea-zotero/ci.yml?branch=master&amp;label=CI&amp;labelColor=26344e" alt="建置與單元測試" /></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## 快速上手
 
-1. **安裝外掛程式**　下載[最新版 `.xpi` 安裝檔](https://github.com/Visterainer/aidea-zotero/releases/latest)。在 Zotero 7–10 開啟 **工具 → 外掛程式**，點選齒輪，選擇從檔案安裝，選取安裝檔後重新啟動 Zotero。
+1. **安裝外掛程式**　下載[最新版 `.xpi` 安裝檔](https://github.com/Visterainer/aidea-zotero/releases/latest)。在 Zotero 7–11 開啟 **工具 → 外掛程式**，點選齒輪，選擇從檔案安裝，選取安裝檔後重新啟動 Zotero。
 2. **連接模型**　開啟一篇論文，在右側 AIdea 面板開啟 [設定 → 模型設定](https://visterainer.github.io/aidea-zotero/guide/zh-TW/#安裝與連接模型)。可以登入 ChatGPT 或 GitHub Copilot、使用相容於 OpenAI 的 API，也可以透過 Ollama 或 LM Studio 連接本機模型。
 3. **試著提問**　選取一段原文，按 **加入文字**，問「這個結論需要哪些假設？」點選回答中可定位的引文，回到 PDF 頁面或 EPUB 章節核對，再將說明存為 Zotero 筆記。
 

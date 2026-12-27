@@ -128,6 +128,13 @@ function attachLibraryManagedPanelHost(
   const win = doc?.defaultView;
   if (!win || !shouldEnablePanelSection(body, tabType, item)) return null;
 
+  const view = body.closest("library-view");
+  if (view) {
+    // A cached tab can be shown again without another onRender callback.
+    body.setAttribute("data-aidea-library-section", "");
+    const pane = (win as _ZoteroTypes.MainWindow).ZoteroPane;
+    if ("libraryView" in pane && view !== pane.libraryView) return null;
+  }
   const host = getSharedLibraryPanelHost(win);
   if (!body.contains(host)) {
     body.textContent = "";

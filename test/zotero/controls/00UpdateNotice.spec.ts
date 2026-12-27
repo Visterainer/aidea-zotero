@@ -13,10 +13,10 @@ const themeKey = config.prefsPrefix + ".composerTheme";
 const seenKey = config.prefsPrefix + ".updateNoticeSeen";
 const languageKey = config.prefsPrefix + ".uiLanguage";
 
-describe("translation and privacy update notice", function () {
+describe("Zotero 11 compatibility update notice", function () {
   this.timeout(15000);
   const ribbon = "skin:christmas-ribbon";
-  const previousNotice = "v4.3.0-velvet-ribbon-v1";
+  const previousNotice = "v4.3.1-translation-privacy-v1";
   const win = () => Zotero.getMainWindow();
   const active = () =>
     win().document.querySelector<HTMLDialogElement>(
@@ -172,7 +172,7 @@ describe("translation and privacy update notice", function () {
         copy.close,
       );
       const rows = dialog.querySelectorAll(".notice-changes p");
-      assert.lengthOf(rows, 4);
+      assert.lengthOf(rows, copy.items.length);
       for (const [i, item] of copy.items.entries()) {
         assert.include(
           rows[i].querySelector("strong")!.textContent,
@@ -185,17 +185,6 @@ describe("translation and privacy update notice", function () {
       dialog.style.width = "300px";
       dialog.style.maxHeight = "305px";
       checkLayout(dialog);
-      if (dir === "rtl") {
-        const actions = dialog.querySelectorAll(".notice-changes bdi");
-        assert.deepEqual(
-          Array.from(actions, (action) => action.textContent),
-          ["Retry save", "Retry local save"],
-        );
-        for (const action of actions) {
-          assert.equal(action.getAttribute("dir"), "ltr");
-          assert.lengthOf(action.getClientRects(), 1, uiCode);
-        }
-      }
       const content = dialog.querySelector<HTMLElement>(".notice-content")!;
       content.scrollTop = content.scrollHeight;
       const note = dialog

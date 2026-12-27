@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Visterainer/aidea-zotero/releases/latest"><img src="https://img.shields.io/github/v/release/Visterainer/aidea-zotero?label=AIdea&amp;color=1463b3&amp;labelColor=26344e" alt="Dernière version d’AIdea" /></a>
-  <a href="https://visterainer.github.io/aidea-zotero/guide/fr/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-178375?labelColor=26344e" alt="Zotero 7–10" /></a>
+  <a href="https://visterainer.github.io/aidea-zotero/guide/fr/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-178375?labelColor=26344e" alt="Zotero 7–11" /></a>
   <a href="https://github.com/Visterainer/aidea-zotero/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Visterainer/aidea-zotero/ci.yml?branch=master&amp;label=CI&amp;labelColor=26344e" alt="Compilation et tests unitaires" /></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## Premiers pas
 
-1. **Installez AIdea.** [Téléchargez le fichier `.xpi`](https://github.com/Visterainer/aidea-zotero/releases/latest). Dans Zotero 7 à 10, ouvrez **Outils → Extensions**. Cliquez sur la roue dentée, choisissez l’installation depuis un fichier, sélectionnez le fichier téléchargé et redémarrez Zotero.
+1. **Installez AIdea.** [Téléchargez le fichier `.xpi`](https://github.com/Visterainer/aidea-zotero/releases/latest). Dans Zotero 7 à 11, ouvrez **Outils → Extensions**. Cliquez sur la roue dentée, choisissez l’installation depuis un fichier, sélectionnez le fichier téléchargé et redémarrez Zotero.
 2. **Connectez un modèle.** Ouvrez un article. Dans le volet AIdea à droite, ouvrez [Paramètres → Configuration du modèle](https://visterainer.github.io/aidea-zotero/guide/fr/#installation-et-connexion-des-modèles). Utilisez un compte ChatGPT ou GitHub Copilot, une API compatible avec OpenAI ou un modèle local via Ollama ou LM Studio.
 3. **Posez une question.** Sélectionnez un passage, cliquez sur **Ajouter du texte** et demandez « Sur quelle hypothèse repose cette conclusion ? » Suivez le lien de la citation pour vérifier la page du PDF ou le chapitre de l’EPUB, puis enregistrez la réponse dans une note Zotero.
 

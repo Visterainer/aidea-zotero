@@ -16,6 +16,59 @@ describe("startup", function () {
     assert.isNotEmpty(Zotero[config.addonInstance]);
   });
 
+  it("moves the library composer to a second Zotero 11 tab and back", async function () {
+    this.timeout(15000);
+    const win = Zotero.getMainWindow();
+    const tabs = win.Zotero_Tabs as typeof win.Zotero_Tabs & {
+      addLibraryTab?: () => string;
+    };
+    if (!tabs.addLibraryTab) return this.skip();
+    const pane = win.ZoteroPane as typeof win.ZoteroPane & {
+      waitForLibraryView(id: string): Promise<Element>;
+    };
+    const first = tabs.selectedID;
+    const waitForComposer = async (id: string, single = false) => {
+      const view = await pane.waitForLibraryView(id);
+      for (let i = 0; i < 100; i++) {
+        if (
+          view.querySelector("#llm-library-panel-host #llm-input") &&
+          view.querySelector(
+            single
+              ? "[data-aidea-library-section] #llm-input"
+              : "#llm-library-standalone-sidenav-btn",
+          )
+        )
+          return;
+        await Zotero.Promise.delay(40);
+      }
+      assert.fail(
+        `Missing composer in ${id}, single=${single}, selected=${pane.getSelectedItems().length}, active=${tabs.selectedID}`,
+      );
+    };
+    await waitForComposer(first);
+    const second = tabs.addLibraryTab();
+    const book = new Zotero.Item("book");
+    try {
+      await waitForComposer(second);
+      book.setField("title", "AIdea library tab test");
+      await book.saveTx();
+      await pane.selectItem(book.id);
+      await waitForComposer(second, true);
+      tabs.select(first);
+      await pane.selectItem(book.id);
+      await waitForComposer(first, true);
+      tabs.select(second);
+      await waitForComposer(second, true);
+      tabs.select(first);
+      await waitForComposer(first, true);
+    } finally {
+      tabs.close(second);
+      tabs.select(first);
+      if (book.id) await book.eraseTx();
+    }
+    await waitForComposer(first);
+  });
+
   it("offers PDF translation for single and multiple PDF library selections", function () {
     const win = Zotero.getMainWindow();
     const popup = win.document.createXULElement("menupopup");

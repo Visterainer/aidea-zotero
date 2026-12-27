@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/Visterainer/aidea-zotero/releases/latest"><img src="https://img.shields.io/github/v/release/Visterainer/aidea-zotero?label=AIdea&amp;color=1463b3&amp;labelColor=26344e" alt="AIdea の最新リリース" /></a>
-  <a href="https://visterainer.github.io/aidea-zotero/guide/ja/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-178375?labelColor=26344e" alt="Zotero 7–10" /></a>
+  <a href="https://visterainer.github.io/aidea-zotero/guide/ja/"><img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-178375?labelColor=26344e" alt="Zotero 7–11" /></a>
   <a href="https://github.com/Visterainer/aidea-zotero/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Visterainer/aidea-zotero/ci.yml?branch=master&amp;label=CI&amp;labelColor=26344e" alt="ビルドと単体テスト" /></a>
 </p>
 
@@ -35,7 +35,7 @@
 
 ## はじめに
 
-1. **インストール**　[最新の `.xpi` ファイル](https://github.com/Visterainer/aidea-zotero/releases/latest)をダウンロードします。Zotero 7–10 の **ツール → プラグイン** で歯車メニューを開き、ファイルからのインストールを選びます。ダウンロードしたファイルを指定して Zotero を再起動します。
+1. **インストール**　[最新の `.xpi` ファイル](https://github.com/Visterainer/aidea-zotero/releases/latest)をダウンロードします。Zotero 7–11 の **ツール → プラグイン** で歯車メニューを開き、ファイルからのインストールを選びます。ダウンロードしたファイルを指定して Zotero を再起動します。
 2. **モデルを接続**　論文を開き、右側の AIdea パネルで [設定 → モデル設定](https://visterainer.github.io/aidea-zotero/guide/ja/#インストールとモデル接続) を開きます。ChatGPT や GitHub Copilot のアカウント、OpenAI 互換 API、Ollama や LM Studio で動かすローカルモデルを利用できます。
 3. **質問する**　文章を選択して **テキストを追加** を押し、「この結論はどんな仮定に基づいていますか？」と質問します。回答の引用リンクから PDF のページや EPUB の章に戻り、原文を確認してから解説を Zotero のノートに保存できます。
 

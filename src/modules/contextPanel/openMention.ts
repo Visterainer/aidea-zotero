@@ -17,7 +17,9 @@ export async function openMention(source: MentionSource) {
       source.key,
     );
     if (!item || !item.isNote() || item.deleted) throw new Error(unavailable);
-    win.Zotero_Tabs.select("zotero-pane");
+    // Zotero 11 selects (or opens) the appropriate library tab itself.
+    if (!("selectLibraryTab" in win.Zotero_Tabs))
+      win.Zotero_Tabs.select("zotero-pane");
     await win.ZoteroPane.selectItem(item.id);
     return;
   }
@@ -43,8 +45,16 @@ export async function openMention(source: MentionSource) {
       section.scrollIntoView({ block: "nearest" });
     }
   } else {
-    win.Zotero_Tabs.select("zotero-pane");
-    const tree = win.ZoteroPane.collectionsView;
+    const pane = win.ZoteroPane as typeof win.ZoteroPane & {
+      openLibraryViewForLibrary?: (id: number) => Promise<{
+        tabID: string;
+        collectionsView: typeof win.ZoteroPane.collectionsView;
+      } | null>;
+    };
+    const view = await pane.openLibraryViewForLibrary?.(source.libraryID);
+    if (pane.openLibraryViewForLibrary && !view) throw new Error(unavailable);
+    win.Zotero_Tabs.select(view?.tabID ?? "zotero-pane");
+    const tree = view ? view.collectionsView : pane.collectionsView;
     if (tree) await tree.selectLibrary(source.libraryID);
     host = getSharedLibraryPanelHost(win);
     await ensureStandaloneLibraryPanelVisible(win);
