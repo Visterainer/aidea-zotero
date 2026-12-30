@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "fflate": "^0.8.4",
-    "katex": "^0.19.1",
+    "katex": "^0.19.4",
     "zotero-plugin-toolkit": "^7.0.0"
   },
   "devDependencies": {
